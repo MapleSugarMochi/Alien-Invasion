@@ -243,7 +243,14 @@ class VisualEffects:
                 continue
             key = id(projectile)
             alive.add(key)
-            trail = self.trails.setdefault(key, deque(maxlen=14))
+            # Keep a reference to the missile itself: while it is held, Python
+            # cannot reuse its id for a new missile, and the identity check
+            # stops a new missile from inheriting an old trail.
+            owner, trail = self.trails.get(key, (None, None))
+            if owner is not projectile:
+                trail = deque(maxlen=14)
+                self.trails[key] = (projectile, trail)
+                self.smoke_at.pop(key, None)
             if not trail or trail[-1].distance_to(projectile.pos) > 4:
                 trail.append(projectile.pos.copy())
             last = self.smoke_at.get(key, now - 1)
@@ -305,7 +312,8 @@ class VisualEffects:
         if projectile.source == "enemy":
             self.glow.draw(surface, CORAL, projectile.pos, 13, .6)
         elif projectile.source == "missile":
-            trail = self.trails.get(id(projectile))
+            owner, trail = self.trails.get(id(projectile), (None, None))
+            trail = trail if owner is projectile else None
             if trail and len(trail) > 1:
                 points = list(trail) + [projectile.pos]
                 for index, (a, b) in enumerate(zip(points, points[1:])):
