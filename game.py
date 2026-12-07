@@ -85,6 +85,8 @@ class Game:
         self.save_failed = False
         self.ui_time = 0.0
         self.sound_events = []
+        # 仅供显示层读取的视觉事件；不参与规则、随机源或日志。
+        self.visual_events = []
         self.tutorial = TutorialController(self) if level == 1 and not menu else None
 
     @property
@@ -278,6 +280,11 @@ class Game:
     def next_id(self):
         self._entity_id += 1
         return self._entity_id
+
+    def visual(self, kind, pos, **data):
+        self.visual_events.append({"kind": kind, "time": self.time, "pos": Vector2(pos), **data})
+        if len(self.visual_events) > 256:
+            del self.visual_events[:-256]
 
     def record(self, name, **data):
         self.journal.append({"time": round(self.time, 6), "event": name, **data})
@@ -559,6 +566,8 @@ class Game:
                 if self.tutorial:
                     self.tutorial.last_fire = self.time
                 self.sound_events.append(self.weapons.active)
+                self.visual("shot", self.player.pos + self.player.direction * 26,
+                            direction=self.player.direction.copy(), weapon=self.weapons.active)
                 if isinstance(projectile, ArcAttack):
                     if self.tutorial:
                         self.tutorial.on_arc(self, projectile.targets)
@@ -620,6 +629,7 @@ class Game:
                 return False
             self.weapons.charges[pickup.kind] += 1
         pickup.consumed = True
+        self.visual("pickup", pickup.pos, item=pickup.kind)
         if self.tutorial:
             self.tutorial.on_pickup(self, pickup)
         return True
@@ -665,10 +675,15 @@ class Game:
             return 0
         actual = min(target.hp, max(1, int(amount)))
         target.hp -= actual
+        if isinstance(target, (Enemy, Boss)):
+            self.visual("hit", target.pos, id=target.id)
+        elif isinstance(target, Meteor) and target.hp == 0:
+            self.visual("meteor_break", target.pos, radius=target.radius)
         if isinstance(target, (Enemy, Boss)) and not self.support.active and source in ("bullet", "missile", "missile_splash", "arc"):
             self.energy_units = min(1000, self.energy_units + actual)
         if isinstance(target, Boss) and target.sync_phase(self.time):
             self.record("boss_transition", hp=target.hp)
+            self.visual("boss_phase", target.pos)
             self.sound_events.append("phase")
         if isinstance(target, (Enemy, Boss)) and target.hp == 0:
             self.finalize_kill(target, source)
@@ -683,6 +698,7 @@ class Game:
         if not self.support.active:
             self.energy_units = min(1000, self.energy_units + {"scout": 20, "shooter": 40, "heavy": 80}.get(target.kind, 0))
         self.record("kill", id=target.id, kind=target.kind)
+        self.visual("kill", target.pos, id=target.id, enemy=target.kind, radius=target.radius)
         if self.tutorial and isinstance(target, Enemy):
             self.tutorial.on_kill(self, target, source)
 
@@ -692,6 +708,7 @@ class Game:
         self.player.hp = max(0, self.player.hp - int(amount))
         self.player.invulnerable_until = self.time + .8
         self.sound_events.append("hurt")
+        self.visual("hurt", self.player.pos)
         return True
 
     def contacts(self):

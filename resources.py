@@ -74,6 +74,15 @@ class Resources:
             self.rotations[key] = pygame.transform.rotate(self.images[name], key[1])
         return self.rotations[key]
 
+    def flash_sprite(self, name, angle=0):
+        """受击闪白：同轮廓的纯色剪影，与旋转缓存共用整数角度。"""
+        key = ("flash", name, round(angle) % 360)
+        if key not in self.rotations:
+            image = self.sprite(name, angle).copy()
+            image.fill((255, 255, 255, 0), special_flags=pygame.BLEND_RGBA_MAX)
+            self.rotations[key] = image
+        return self.rotations[key]
+
     def scaled(self, name, size):
         key = (name, size)
         if key not in self.scaled_images:

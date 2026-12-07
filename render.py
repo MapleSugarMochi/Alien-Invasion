@@ -1,6 +1,5 @@
 """精灵、HUD、菜单与反馈；draw 不改变战斗生命或计时。"""
 import math
-import random
 from pathlib import Path
 
 import pygame
@@ -8,6 +7,7 @@ from pygame import Vector2
 
 from settings import BACKGROUND, CYAN, HEIGHT, HUD_HEIGHT, WIDTH
 from resources import Resources
+from vfx import VisualEffects
 from preferences import DEFAULT_BINDINGS
 from art import (ARC, CORAL, HEALTH, ICE, INK, LINE, MISSILE, MUTED, PANEL,
                  PANEL_ACTIVE, PAPER, SLATE, corner_frame)
@@ -34,11 +34,12 @@ class Renderer:
         self.space.blit(scaled, (0, 0))
         self.menu_space = self.space.copy()
         self.menu_space.fill((165, 175, 185), special_flags=pygame.BLEND_RGB_MULT)
-        rng = random.Random(1)
-        self.stars = [(rng.randrange(WIDTH), rng.randrange(HEIGHT), rng.uniform(4, 15),
-                       rng.randrange(55, 105)) for _ in range(76)]
         self.overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         self.overlay.fill((*INK, 220))
+        # 战斗层单独绘制，震屏只移动战斗层，HUD 保持稳定。
+        self.world = pygame.Surface((WIDTH, HEIGHT))
+        self.end_layer = pygame.Surface((WIDTH, HEIGHT))
+        self.vfx = VisualEffects()
 
     def text(self, surface, message, pos, color=PAPER, anchor="topleft") -> None:
         rendered = self.font.render(message, True, color)
@@ -48,9 +49,13 @@ class Renderer:
         rendered = self.small_font.render(message, True, color)
         surface.blit(rendered, rendered.get_rect(**{anchor: pos}))
 
-    def sprite(self, surface, name, pos, angle=0):
+    def sprite(self, surface, name, pos, angle=0, flash=0):
         sprite = self.resources.sprite(name, angle)
         surface.blit(sprite, sprite.get_rect(center=pos))
+        if flash:
+            white = self.resources.flash_sprite(name, angle)
+            white.set_alpha(round(255 * flash))
+            surface.blit(white, white.get_rect(center=pos))
 
     def feedback(self, game):
         self.resources.set_volumes(game.sfx_volume, game.music_volume)
@@ -66,11 +71,9 @@ class Renderer:
     def draw(self, surface, game) -> None:
         tr = game.text
         menu = game.state in ("main_menu", "level_select", "settings")
-        surface.blit(self.menu_space if menu else self.space, (0, 0))
-        for x, y, speed, brightness in self.stars:
-            pygame.draw.circle(surface, (brightness * 3 // 4, brightness * 9 // 10, brightness),
-                               (x, int((y + (game.ui_time if menu else game.time) * speed) % HEIGHT)), 1)
-        if game.state in ("main_menu", "level_select", "settings"):
+        if menu:
+            surface.blit(self.menu_space, (0, 0))
+            self.vfx.draw_stars(surface, game.ui_time)
             title = tr({"main_menu": "title", "level_select": "levels_title", "settings": "settings_title"}[game.state])
             heading = self.large_font.render(title, True, PAPER)
             surface.blit(heading, heading.get_rect(center=(640, 155 if game.state == "main_menu" else 70)))
@@ -86,70 +89,13 @@ class Renderer:
                 self.text(surface, tr("difficulty"), (350, 557), MUTED, anchor="topright")
             self.draw_buttons(surface, game)
             return
-        for enemy in game.enemies:
-            self.sprite(surface, enemy.kind, enemy.pos, 180)
-        if game.boss and game.boss.hp > 0:
-            boss = game.boss
-            self.sprite(surface, "boss", boss.pos, 180)
-            pygame.draw.rect(surface, SLATE, (455, 99, 370, 4))
-            pygame.draw.rect(surface, CORAL, (455, 99, int(370 * boss.hp / boss.max_hp), 4))
-            self.label(surface, tr("boss_status", hp=boss.hp, max_hp=boss.max_hp, phase=boss.phase),
-                       (640, 73), PAPER, anchor="midtop")
-            if boss.warning(game.time):
-                pygame.draw.circle(surface, CORAL, boss.pos + Vector2(0, 40), 12, 2)
-            if boss.transition_until:
-                self.text(surface, tr("phase_transition"), (640, 250), anchor="midtop")
-        if game.phase == "boss_warning":
-            self.text(surface, tr("boss_warning"), (640, 300), CORAL, anchor="midtop")
-        for meteor in game.meteors:
-            self.sprite(surface, "meteor_small" if meteor.radius == 22 else "meteor_large", meteor.pos, meteor.angle)
-        for projectile in game.projectiles + game.enemy_bullets:
-            self.draw_projectile(surface, projectile)
-        for until, pos, radius in game.effects:
-            self.draw_impact(surface, pos, radius, max(0, until - game.time))
-        for until, points in game.arc_effects:
-            # 时间与端点决定折线，不使用游戏随机源，也不改变真实链路。
-            bolts = [Vector2(points[0])]
-            for index, (start, end) in enumerate(zip(points, points[1:])):
-                start, end = Vector2(start), Vector2(end)
-                side = (end - start).rotate(90)
-                if side.length_squared():
-                    side.scale_to_length(4 if index % 2 else -4)
-                bolts.extend((start.lerp(end, .35) + side, start.lerp(end, .7) - side, end))
-            if len(bolts) > 1:
-                pygame.draw.lines(surface, ARC, False, bolts, 2)
-                pygame.draw.aalines(surface, PAPER, False, bolts)
-        targets = {t.id: t for t in game.targets}
-        for round_ in game.support.rounds:
-            if round_.hit:
-                continue
-            for target_id in round_.ids:
-                target = targets.get(target_id)
-                if not target:
-                    continue
-                progress = max(0, min(1, (game.time - round_.start) / .4))
-                radius = target.radius + 22 - progress * 14
-                rect = pygame.Rect(0, 0, radius * 2, radius * 2)
-                rect.center = target.pos
-                corner_frame(surface, PAPER, rect, 10, 1)
-                if round_.launched:
-                    flight = max(0, min(1, (game.time - round_.start - .4) / .25))
-                    pos = Vector2(WIDTH + 40, 110).lerp(target.pos, flight)
-                    pygame.draw.line(surface, ICE, pos, pos - Vector2(28, -12), 3)
-                    pygame.draw.aaline(surface, PAPER, pos, pos - Vector2(22, -9))
-        for pickup in game.pickups:
-            self.sprite(surface, pickup.kind, pickup.pos)
-        if game.meteor_warning:
-            _, x, _ = game.meteor_warning
-            pygame.draw.polygon(surface, MISSILE, [(x - 9, 116), (x + 9, 116), (x, 130)], 1)
-        if game.time >= game.player.invulnerable_until or int(game.time * 18) % 2:
-            tail = game.player.pos - game.player.direction * 24
-            end = tail - game.player.direction * (10 + 3 * math.sin(game.time * 35))
-            pygame.draw.line(surface, ICE, tail, end, 3)
-            pygame.draw.aaline(surface, PAPER, tail, end)
-            self.sprite(surface, "player", game.player.pos, Vector2(0, -1).angle_to(game.player.direction) * -1)
-            # 核心亮环对应真实碰撞半径，宽翼与尾焰不扩大碰撞。
-            pygame.draw.circle(surface, (91, 126, 139), game.player.pos, game.player.radius, 1)
+        vfx = self.vfx
+        vfx.sync(game)
+        end = vfx.begin_end(game)
+        self.draw_world(self.world, game)
+        surface.fill(INK)
+        surface.blit(self.world, vfx.shake_offset(game))
+        vfx.draw_vignette(surface, game)
         self.draw_hud(surface, game)
         phase_key = "boss_approach" if game.phase == "boss_warning" else game.phase
         if game.tutorial:
@@ -159,6 +105,18 @@ class Renderer:
         else:
             self.text(surface, tr("wave_status", level=game.level, number=game.wave.number, phase=tr(phase_key)), (24, 83))
             self.text(surface, tr(game.difficulty.id), (WIDTH - 24, 82), anchor="topright")
+        if game.boss and game.boss.hp > 0:
+            boss = game.boss
+            pygame.draw.rect(surface, SLATE, (455, 99, 370, 4))
+            ghost = vfx.boss_ghost if vfx.boss_ghost is not None else boss.hp
+            pygame.draw.rect(surface, PAPER, (455, 99, int(370 * ghost / boss.max_hp), 4))
+            pygame.draw.rect(surface, CORAL, (455, 99, int(370 * boss.hp / boss.max_hp), 4))
+            self.label(surface, tr("boss_status", hp=boss.hp, max_hp=boss.max_hp, phase=boss.phase),
+                       (640, 73), PAPER, anchor="midtop")
+            if boss.transition_until:
+                self.text(surface, tr("phase_transition"), (640, 250), anchor="midtop")
+        if game.phase == "boss_warning":
+            self.text(surface, tr("boss_warning"), (640, 300), CORAL, anchor="midtop")
         aim = game.input.display_aim
         for offset in (-1, 1):
             pygame.draw.line(surface, PAPER, aim + Vector2(offset * 5, 0), aim + Vector2(offset * 11, 0))
@@ -167,7 +125,19 @@ class Renderer:
             self.draw_tutorial(surface, game)
             self.draw_buttons(surface, game)
         if game.state != "playing":
+            if end:
+                # 结局演出期间遮罩从半透明加深；文字与按钮始终可见、可点击。
+                self.overlay.set_alpha(round(150 + 105 * vfx.end_progress(game)))
+            else:
+                self.overlay.set_alpha(255)
             surface.blit(self.overlay, (0, 0))
+            if end:
+                # 爆炸叠加在遮罩之上、文字之下，保持亮度。
+                offset = vfx.shake_offset(game)
+                layer = self.end_layer
+                layer.fill((0, 0, 0))
+                vfx.draw_end(layer, game)
+                surface.blit(layer, offset, special_flags=pygame.BLEND_ADD)
             if game.state == "paused":
                 self.text(surface, tr("paused", binding=game.binding_name("pause")), (640, 280), anchor="midtop")
             elif game.state == "tutorial_complete":
@@ -185,12 +155,97 @@ class Renderer:
                 self.text(surface, tr("result", score=game.score, kills=game.kills, seconds=game.time), (640, 330), anchor="midtop")
             self.draw_buttons(surface, game)
 
+    def draw_world(self, surface, game):
+        """战斗层：背景、实体、弹丸与特效；随震屏整体偏移。"""
+        vfx, t = self.vfx, game.time
+        surface.blit(self.space, (0, 0))
+        vfx.draw_stars(surface, t)
+        for enemy in game.enemies:
+            vfx.thruster(surface, enemy, t)
+            self.sprite(surface, enemy.kind, enemy.pos, 180, .8 if vfx.flashing(enemy.id, t) else 0)
+        boss = game.boss
+        if boss and boss.hp > 0:
+            vfx.boss_thrusters(surface, boss, t)
+            # 母舰持续受击，闪白减弱，避免整场高频闪烁；转阶段时更明显。
+            flash = .45 if boss.transition_until and int(t * 10) % 2 == 0 else .22 if vfx.flashing(boss.id, t) else 0
+            self.sprite(surface, "boss", boss.pos, 180, flash)
+            if boss.warning(t):
+                vfx.boss_telegraph(surface, boss, game.player.pos, t)
+        elif boss:
+            visible, flash = vfx.boss_visible(game)
+            if visible:
+                self.sprite(surface, "boss", boss.pos, 180, .6 if flash else 0)
+        for meteor in game.meteors:
+            self.sprite(surface, "meteor_small" if meteor.radius == 22 else "meteor_large", meteor.pos, meteor.angle)
+        for projectile in game.projectiles + game.enemy_bullets:
+            vfx.projectile_glow(surface, projectile)
+            self.draw_projectile(surface, projectile)
+            if projectile.source == "enemy":
+                vfx.enemy_bullet_core(surface, projectile)
+        for until, pos, radius in game.effects:
+            vfx.impact_glow(surface, pos, radius, max(0, until - t))
+            self.draw_impact(surface, pos, radius, max(0, until - t))
+        for until, points in game.arc_effects:
+            # 时间与端点决定折线，不使用游戏随机源，也不改变真实链路。
+            bolts = [Vector2(points[0])]
+            for index, (start, end) in enumerate(zip(points, points[1:])):
+                start, end = Vector2(start), Vector2(end)
+                side = (end - start).rotate(90)
+                if side.length_squared():
+                    side.scale_to_length(4 if index % 2 else -4)
+                bolts.extend((start.lerp(end, .35) + side, start.lerp(end, .7) - side, end))
+            if len(bolts) > 1:
+                vfx.arc_glow(surface, points, max(0, until - t))
+                pygame.draw.lines(surface, ARC, False, bolts, 2)
+                pygame.draw.aalines(surface, PAPER, False, bolts)
+        vfx.draw_bursts(surface, t)
+        vfx.draw_particles(surface, t)
+        targets = {target.id: target for target in game.targets}
+        for round_ in game.support.rounds:
+            if round_.hit:
+                continue
+            for target_id in round_.ids:
+                target = targets.get(target_id)
+                if not target:
+                    continue
+                progress = max(0, min(1, (t - round_.start) / .4))
+                radius = target.radius + 22 - progress * 14
+                rect = pygame.Rect(0, 0, radius * 2, radius * 2)
+                rect.center = target.pos
+                corner_frame(surface, PAPER, rect, 10, 1)
+                if round_.launched:
+                    flight = max(0, min(1, (t - round_.start - .4) / .25))
+                    pos = Vector2(WIDTH + 40, 110).lerp(target.pos, flight)
+                    vfx.glow.draw(surface, ICE, pos, 14, .6)
+                    pygame.draw.line(surface, ICE, pos, pos - Vector2(28, -12), 3)
+                    pygame.draw.aaline(surface, PAPER, pos, pos - Vector2(22, -9))
+        for pickup in game.pickups:
+            if vfx.pickup(surface, pickup, t):
+                self.sprite(surface, pickup.kind, pickup.pos)
+        if game.meteor_warning:
+            _, x, _ = game.meteor_warning
+            vfx.meteor_warning(surface, x, t)
+            pygame.draw.polygon(surface, MISSILE, [(x - 9, 116), (x + 9, 116), (x, 130)], 1)
+        end = vfx.end
+        player_gone = end is not None and not end["big"] and game.ui_time - end["start"] >= end["final"]
+        if not player_gone and (t >= game.player.invulnerable_until or int(t * 18) % 2):
+            tail = game.player.pos - game.player.direction * 24
+            tip = tail - game.player.direction * (10 + 3 * math.sin(t * 35))
+            vfx.player_glow(surface, tail)
+            pygame.draw.line(surface, ICE, tail, tip, 3)
+            pygame.draw.aaline(surface, PAPER, tail, tip)
+            self.sprite(surface, "player", game.player.pos, Vector2(0, -1).angle_to(game.player.direction) * -1)
+            # 核心亮环对应真实碰撞半径，宽翼与尾焰不扩大碰撞。
+            pygame.draw.circle(surface, (91, 126, 139), game.player.pos, game.player.radius, 1)
+
     def draw_hud(self, surface, game):
         tr = game.text
         pygame.draw.rect(surface, INK, (0, 0, WIDTH, HUD_HEIGHT))
         pygame.draw.line(surface, (26, 36, 45), (24, 63), (WIDTH - 24, 63))
         self.text(surface, tr("hp_score", hp=game.player.hp, score=game.score), (24, 10))
         pygame.draw.rect(surface, SLATE, (24, 46, 214, 3))
+        ghost = self.vfx.hp_ghost if self.vfx.hp_ghost is not None else game.player.hp
+        pygame.draw.rect(surface, PAPER, (24, 46, round(214 * ghost / 100), 3))
         pygame.draw.rect(surface, CORAL if game.player.hp <= 25 else ICE,
                          (24, 46, round(214 * game.player.hp / 100), 3))
         weapon = (tr("bullet") if game.weapons.active == "bullet" else
