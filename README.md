@@ -165,7 +165,11 @@ These process documents were written during development and are mainly in Chines
 - **Sprites and background**: generated for this project, kept as separate transparent PNGs in `assets/images/`.
 - **Icons and effects**: drawn in code (`art.py` and `vfx.py`).
 - **Sound effects**: original, synthesized by `tools/build_audio.py`.
-- **Music**: optional. Place a file at `assets/audio/music/bgm.ogg` with its source and licence recorded; without it, the game runs silently apart from sound effects.
+- **Music** (both CC0, public domain), by MintoDog on OpenGameArt:
+  - "Space City" (`assets/audio/music/waves.ogg`) plays in menus, the tutorial and regular waves: https://opengameart.org/content/space-city
+  - "Space Battle" (`assets/audio/music/boss.ogg`) plays during the boss fight: https://opengameart.org/content/space-battle
+
+  The waves track fades out when the boss warning appears and the boss track starts as the mothership enters. Music and sound effects pause together with the game.
 
 Sources and specifications are listed in `assets/manifest.md` and `docs/art-direction.md`.
 

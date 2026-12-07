@@ -73,6 +73,7 @@ class Renderer:
         self.world = pygame.Surface((WIDTH, HEIGHT))
         self.end_layer = pygame.Surface((WIDTH, HEIGHT))
         self.vfx = VisualEffects()
+        self.last_ui_time = 0.0
 
     def text(self, surface, message, pos, color=PAPER, anchor="topleft") -> None:
         """Draw text in the regular font, positioned by the given anchor."""
@@ -94,18 +95,37 @@ class Renderer:
             surface.blit(white, white.get_rect(center=pos))
 
     def feedback(self, game):
-        """Play queued sound events and pause music while the game is paused."""
-        self.resources.set_volumes(game.sfx_volume, game.music_volume)
+        """Play queued sounds, pick the background track and pause audio with the game."""
+        resources = self.resources
+        resources.set_volumes(game.sfx_volume, game.music_volume)
+        paused = game.state == "paused" or game.state == "settings" and game.settings_return_state == "paused"
+        resources.set_paused(paused)
         for sound in set(game.sound_events):
-            self.resources.play(sound)
+            resources.play(sound)
         game.sound_events.clear()
         # The arc beam hums for as long as it is linked to something.
-        self.resources.loop("arc_loop", game.state == "playing" and bool(game.arc_beam))
-        if self.resources.audio_available:
-            if game.state == "paused" or game.state == "settings" and game.settings_return_state == "paused":
-                pygame.mixer.music.pause()
-            else:
-                pygame.mixer.music.unpause()
+        resources.loop("arc_loop", game.state == "playing" and bool(game.arc_beam))
+        dt = max(0.0, game.ui_time - self.last_ui_time) if game.ui_time >= self.last_ui_time else 0.0
+        self.last_ui_time = game.ui_time
+        resources.music.update(self.music_for(game), min(dt, .1))
+
+    @staticmethod
+    def music_for(game):
+        """Which background track the current screen should play.
+
+        Waves music plays in menus, the tutorial and regular waves. It fades out
+        when the boss warning appears, the boss track starts as the boss enters,
+        and the music fades out on victory or defeat.
+        """
+        if game.state in ("victory", "defeat"):
+            return None
+        state = game.settings_return_state if game.state == "settings" else game.state
+        if state in ("playing", "paused") and not game.tutorial:
+            if game.phase == "boss_warning":
+                return None
+            if game.phase in ("boss_entry", "boss_fight"):
+                return "boss"
+        return "waves"
 
     def draw(self, surface, game) -> None:
         """Draw one complete frame for the current game state.

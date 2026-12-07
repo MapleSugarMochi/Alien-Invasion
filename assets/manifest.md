@@ -1,6 +1,6 @@
 # 资源清单
 
-美术更新日期：2026-10-08。开发者确认极简精密科幻预览后，使用内置 imagegen 重构为独立透明精灵与背景；图标和特效为 Pygame 原生绘图。音效沿用 2026-10-07 的 Python 数学合成版本。未使用外部游戏素材；未附带开发者尚未提供的 BGM。
+美术更新日期：2026-10-08。开发者确认极简精密科幻预览后，使用内置 imagegen 重构为独立透明精灵与背景；图标和特效为 Pygame 原生绘图。音效沿用 2026-10-07 的 Python 数学合成版本。2026-12-07 起附带两首外部 CC0 背景音乐，见下方音乐表；其余素材均非外部游戏素材。
 
 ## 图像
 
@@ -40,7 +40,14 @@
 | support.wav | .40 | 支援有有效目标命中 |
 | phase.wav | .50 | Boss 开始阶段过渡 |
 
-`audio/music/bgm.ogg` 为可选开发者提供文件；放入后循环加载，需记录来源与使用许可。目前未提供，启动照常运行。音效与音乐音量可分别在主菜单或暂停菜单调整；音频设备无法初始化时静音运行。
+背景音乐（2026-12-07 加入，均为 CC0 公有领域，无署名要求，仍在 README 致谢）：
+
+| 文件 | 曲目 | 作者 | 来源 | 许可 | 用途 | SHA256 |
+|---|---|---|---|---|---|---|
+| `audio/music/waves.ogg` | Space City（115 BPM，约 117 秒，可循环） | MintoDog | https://opengameart.org/content/space-city | CC0 | 菜单、教程与普通波次 | `6ecb8408cd84b1031425e8f1b941d7a89ab8a850cea2833ac2e005f76544d7a7` |
+| `audio/music/boss.ogg` | Space Battle（130 BPM，约 89 秒，可循环） | MintoDog | https://opengameart.org/content/space-battle | CC0 | Boss 登场与 Boss 战 | `22de767fe7b621eec9cd081d12f4fce4d5effda528bfee90e404dcc2916d485b` |
+
+文件为 OpenGameArt 页面附件原样下载（原文件名 `space_city_bpm115.ogg`、`space_battle_bpm130.ogg`），未做剪辑。Boss 警告出现时普通波次音乐 1 秒淡出，Boss 登场时切入 Boss 音乐；胜利或失败时淡出；暂停时音乐与音效一同暂停。缺少任一文件时跳过该曲目；旧的 `bgm.ogg` 仍可作为普通波次音乐的后备。音效与音乐音量可分别在主菜单或暂停菜单调整；音频设备无法初始化时静音运行。
 
 ## 字体与许可说明
 

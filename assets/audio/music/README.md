@@ -1,3 +1,6 @@
-# 开发者提供的 BGM
+# 背景音乐
 
-将有权使用的音乐保存为 `bgm.ogg`，并在 assets/manifest.md 补充来源、作者与许可。游戏将循环播放；音乐音量可独立调整。未提供文件时无音乐运行。
+- `waves.ogg`：MintoDog「Space City」，CC0，菜单、教程与普通波次循环播放。
+- `boss.ogg`：MintoDog「Space Battle」，CC0，Boss 登场后循环播放。
+
+来源、许可与校验值见 `assets/manifest.md`。替换曲目时保持文件名不变，并更新清单中的来源与许可。缺少某个文件时游戏跳过该曲目；旧的 `bgm.ogg` 仍可作为普通波次音乐的后备。

@@ -10,7 +10,7 @@ from art import icon
 
 
 class Resources:
-    """Owns all loaded images, sounds and the music track."""
+    """Owns all loaded images, sounds and the background music player."""
     # Each sprite is a separate file; sizes are bounding boxes and ships keep
     # their aspect ratio inside them.
     sprite_sizes = {"player": (64, 64), "scout": (48, 48), "shooter": (64, 64),
@@ -66,14 +66,9 @@ class Resources:
             # One channel per sound type: rapid repeats replace each other instead
             # of piling up.
             self.channels = {name: pygame.mixer.Channel(i) for i, name in enumerate(self.sound_names)}
-            music = ROOT / "assets/audio/music/bgm.ogg"
-            if music.is_file():
-                try:
-                    pygame.mixer.music.load(str(music))
-                    pygame.mixer.music.play(-1)
-                    self.music_file = music
-                except pygame.error as error:
-                    self.warnings.append(f"Could not load music, continuing without it: {error}")
+        self.music = MusicPlayer(ROOT / "assets/audio/music", self.audio_available, self.warnings)
+        self.music_file = next(iter(self.music.tracks.values()), None)
+        self.paused = False
 
     def sprite(self, name, angle=0):
         """Return a sprite rotated by a whole number of degrees (cached)."""
@@ -125,5 +120,88 @@ class Resources:
     def set_volumes(self, sfx, music):
         """Set sound-effect and music volume (0-1)."""
         self.sfx_volume, self.music_volume = sfx, music
-        if self.audio_available:
-            pygame.mixer.music.set_volume(music)
+        self.music.volume = music
+        self.music.apply_volume()
+
+    def set_paused(self, paused):
+        """Pause or resume every sound effect channel and the music together."""
+        if not self.audio_available or paused == self.paused:
+            return
+        self.paused = paused
+        if paused:
+            pygame.mixer.pause()
+        else:
+            pygame.mixer.unpause()
+        self.music.set_paused(paused)
+
+
+class MusicPlayer:
+    """Plays one background track at a time and switches between them.
+
+    Tracks are "waves" (waves.ogg, falling back to the older bgm.ogg) and
+    "boss" (boss.ogg); any missing file is simply skipped. A change of track
+    fades the old one out over FADE seconds, then starts the new one at full
+    volume. While the game is paused the music pauses and fades stop advancing.
+    """
+    FADE = 1.0
+
+    def __init__(self, folder, audio_available, warnings):
+        self.tracks = {}
+        for name in ("waves", "boss"):
+            if (folder / f"{name}.ogg").is_file():
+                self.tracks[name] = folder / f"{name}.ogg"
+        if "waves" not in self.tracks and (folder / "bgm.ogg").is_file():
+            self.tracks["waves"] = folder / "bgm.ogg"
+        self.available = audio_available and bool(self.tracks)
+        self.warnings = warnings
+        self.current = None
+        self.fade = 1.0
+        self.volume = .35
+        self.paused = False
+
+    def apply_volume(self):
+        """Set the mixer volume to the music setting times the current fade."""
+        if self.available:
+            pygame.mixer.music.set_volume(self.volume * self.fade)
+
+    def set_paused(self, paused):
+        """Pause or resume the current track where it is."""
+        self.paused = paused
+        if not self.available:
+            return
+        if paused:
+            pygame.mixer.music.pause()
+        else:
+            pygame.mixer.music.unpause()
+
+    def update(self, target, dt):
+        """Move toward the wanted track.
+
+        Args:
+            target: "waves", "boss" or None for silence.
+            dt: Seconds since the last update (ignored while paused).
+        """
+        if not self.available or self.paused:
+            return
+        target = target if target in self.tracks else None
+        if self.current == target:
+            self.fade = min(1.0, self.fade + dt / self.FADE)
+        elif self.current is not None and self.fade > 0:
+            self.fade = max(0.0, self.fade - dt / self.FADE)
+        else:
+            self._start(target)
+        self.apply_volume()
+
+    def _start(self, target):
+        """Stop the old track and start the new one (or stay silent) at full volume."""
+        pygame.mixer.music.stop()
+        self.current, self.fade = None, 1.0
+        if target is None:
+            return
+        try:
+            pygame.mixer.music.load(str(self.tracks[target]))
+            pygame.mixer.music.play(-1)
+            self.current = target
+        except pygame.error as error:
+            self.warnings.append(f"Could not play {target} music, continuing without it: {error}")
+            self.tracks.pop(target, None)
