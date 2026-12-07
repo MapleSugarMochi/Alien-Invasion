@@ -39,7 +39,7 @@ class TutorialController:
         game.projectiles.clear()
         game.enemy_bullets.clear()
         game.effects.clear()
-        game.arc_effects.clear()
+        game.arc_beam.clear()
         game.sound_events.clear()
         game.boss = None
 

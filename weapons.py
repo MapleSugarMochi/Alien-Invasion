@@ -5,10 +5,10 @@ global health or score. Game applies the results so that every damage path
 goes through one place.
 """
 from dataclasses import dataclass
-import math
 from pygame import Vector2
 
 from geometry import screen_fraction
+from settings import ARC_JUMP, ARC_SWITCH_MARGIN, ARC_TICK, SPECIAL_WEAPON_DURATION
 
 
 def valid_targets(candidates):
@@ -24,32 +24,37 @@ def nearest_aim(candidates, aim):
     return sorted(valid_targets(candidates), key=lambda t: (t.pos.distance_squared_to(aim), t.id))
 
 
-def arc_chain(player, aim, candidates):
-    """Choose up to three targets for one chain-lightning shot.
+def arc_chain(aim, candidates, locked_id=None):
+    """Choose up to three targets for one tick of the chain-lightning beam.
 
-    The first target must be within 300 px and inside a 90 degree cone in front
-    of the ship; among those, the one nearest the mouse aim wins. Each further
-    link jumps to the nearest unhit enemy within 130 px of the previous one.
+    Any valid target on screen can be first: enemies, the boss and meteors are
+    treated alike. The beam keeps its locked target while it stays valid,
+    unless another target is nearer the aim by more than ARC_SWITCH_MARGIN;
+    this stops the beam flicking between two targets at similar distances.
+    Each further link jumps to the nearest unhit target within ARC_JUMP px.
+
+    Args:
+        aim: Mouse aim point.
+        candidates: Possible targets (enemies, boss and meteors).
+        locked_id: Id of the first target from the previous tick, if any.
 
     Returns:
-        The ordered list of hit targets (possibly empty).
+        The ordered list of targets hit this tick (possibly empty).
     """
-    enemies = valid_targets(candidates)
-    first = []
-    for enemy in enemies:
-        direction = enemy.pos - player.pos
-        distance = direction.length()
-        if distance <= 300 + 1e-9 and (distance == 0 or player.direction.dot(direction / distance) >= math.sqrt(.5) - 1e-9):
-            first.append(enemy)
-    ordered = nearest_aim(first, aim)
+    targets = valid_targets(candidates)
+    ordered = nearest_aim(targets, aim)
     if not ordered:
         return []
-    chain = [ordered[0]]
+    first = ordered[0]
+    locked = next((t for t in targets if t.id == locked_id), None)
+    if locked is not None and locked.pos.distance_to(aim) <= first.pos.distance_to(aim) + ARC_SWITCH_MARGIN:
+        first = locked
+    chain = [first]
     while len(chain) < 3:
-        available = [e for e in enemies if e not in chain and e.pos.distance_to(chain[-1].pos) <= 130 + 1e-9]
+        available = [t for t in targets if t not in chain and t.pos.distance_to(chain[-1].pos) <= ARC_JUMP + 1e-9]
         if not available:
             break
-        chain.append(min(available, key=lambda e: (e.pos.distance_squared_to(chain[-1].pos), e.id)))
+        chain.append(min(available, key=lambda t: (t.pos.distance_squared_to(chain[-1].pos), t.id)))
     return chain
 
 
@@ -126,17 +131,19 @@ class Missile(Projectile):
 
 @dataclass
 class ArcAttack:
-    """Result of one chain-lightning shot: the targets it hits, in order."""
+    """Result of one chain-lightning tick: the targets it hits, in order."""
     targets: list
 
 
 class WeaponController:
     """Tracks the active weapon, its cooldown and Q/E charges.
 
-    Missiles and arc replace the basic gun for 5 seconds after activation and
-    need three charges. Switching weapons never resets the cooldown.
+    Missiles and arc replace the basic gun for SPECIAL_WEAPON_DURATION seconds
+    after activation and need three charges. The arc "interval" is its damage
+    tick: while fire is held it fires every tick, which the renderer shows as one
+    continuous beam. Switching weapons never resets the cooldown.
     """
-    intervals = {"bullet": .12, "missile": .4, "arc": .2}
+    intervals = {"bullet": .12, "missile": .4, "arc": ARC_TICK}
 
     def __init__(self):
         self.last_shot_at = None
@@ -145,6 +152,7 @@ class WeaponController:
         self.active_until = 0.0
         self.charges = {"missile": 0, "arc": 0}
         self.failed_until = {"missile": 0.0, "arc": 0.0}
+        self.arc_lock = None
 
     @property
     def interval(self):
@@ -158,10 +166,11 @@ class WeaponController:
             self.ready_at = max(self.ready_at, self.last_shot_at + self.interval)
 
     def expire(self, now):
-        """Return to the basic gun once the special weapon's 5 seconds end."""
+        """Return to the basic gun once the special weapon's time runs out."""
         if self.active != "bullet" and now + 1e-9 >= self.active_until:
             self.switch("bullet")
             self.active_until = 0
+            self.arc_lock = None
 
     def try_activate(self, kind, now):
         """Spend three charges to activate a special weapon.
@@ -175,7 +184,8 @@ class WeaponController:
             self.failed_until[kind] = now + .3
             return False
         self.charges[kind] = 0
-        self.active_until = now + 5
+        self.active_until = now + SPECIAL_WEAPON_DURATION
+        self.arc_lock = None
         self.switch(kind)
         return True
 
@@ -191,7 +201,9 @@ class WeaponController:
         if self.active == "missile":
             return Missile(player.pos + player.direction * 24, player.direction)
         if self.active == "arc":
-            return ArcAttack(arc_chain(player, aim if aim is not None else player.pos + player.direction * 300, targets))
+            chain = arc_chain(aim if aim is not None else player.pos + player.direction * 300, targets, self.arc_lock)
+            self.arc_lock = chain[0].id if chain else None
+            return ArcAttack(chain)
         return Projectile(player.pos + player.direction * 24, player.direction * 900)
 
 

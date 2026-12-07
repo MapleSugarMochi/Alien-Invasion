@@ -62,8 +62,8 @@ These go beyond the textbook game and the coursework specification:
 
 1. **Eight-step interactive tutorial** (level 1): movement, aim and fire, dodging meteors, health pickups, missiles, chain arc, fire support, then two waves of real combat. Steps pass only on real results; a failed step retries from its own checkpoint.
 2. **Homing missiles (Q)**: limited turn rate, re-targeting and 70 px splash damage.
-3. **Chain lightning (E)**: the first target must be inside a 90° cone in front of the ship; the arc then jumps to up to two more enemies with decaying damage.
-4. **Charge system**: three charges activate a special weapon for 5 seconds. Weapons cannot overlap, and switching never resets the fire cooldown.
+3. **Chain lightning (E)**: while fire is held, a continuous beam locks the target nearest the aim anywhere on screen (enemies, the boss and meteors). It keeps that target until another is clearly nearer the aim, and jumps to up to two more targets within 200 px. Damage is per second (72 / 52 / 40). The bolt ripples smoothly with forks, sparks and a looping electric hum.
+4. **Charge system**: three charges activate a special weapon for 10 seconds. Weapons cannot overlap, and switching never resets the fire cooldown.
 5. **Battle energy and fire support (X)**: damage fills an energy bar. When full, five lock-on strike rounds hit up to three targets each from off screen.
 6. **Random supply drops** every 7 s: health, missile charge or arc charge.
 7. **Bilingual interface**: English and Simplified Chinese, switchable in settings, with text that wraps for both scripts.

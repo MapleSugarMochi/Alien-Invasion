@@ -32,6 +32,49 @@ def main():
             output.setparams((1, 2, RATE, len(samples), "NONE", "not compressed"))
             output.writeframes(samples.tobytes())
         print(f"{name}: {duration}s, 44100Hz mono PCM16")
+    write(OUTPUT / "arc_loop.wav", arc_loop())
+    print("arc_loop: 1.0s seamless loop, 44100Hz mono PCM16")
+
+
+def arc_loop(duration=1.0, peak=.28):
+    """Synthesize a seamless one-second electric hum with crackles for the arc beam.
+
+    Every tone is a whole number of hertz and every random part wraps around
+    the loop length, so the end joins the start without a click.
+    """
+    rng = random.Random(907)
+    count = round(RATE * duration)
+    noise = [rng.uniform(-1, 1) for _ in range(count)]
+    # Circular high-pass filter: run twice so the start matches the wrapped end.
+    hiss, previous, last = [0.0] * count, 0.0, 0.0
+    for _ in range(2):
+        for index in range(count):
+            value = noise[index]
+            last = .82 * (last + value - previous)
+            previous = value
+            hiss[index] = last
+    pops = [(rng.uniform(0, duration), rng.uniform(.4, 1.0), rng.uniform(.002, .007)) for _ in range(26)]
+    raw = []
+    for index in range(count):
+        t = index / RATE
+        hum = (.45 * math.sin(2 * math.pi * 100 * t) + .25 * math.sin(2 * math.pi * 200 * t + .6)
+               + .12 * math.sin(2 * math.pi * 300 * t + 1.1) + .15 * math.tanh(3 * math.sin(2 * math.pi * 50 * t)))
+        wobble = .8 + .2 * math.sin(2 * math.pi * 7 * t)
+        crackle = 0.0
+        for at, strength, decay in pops:
+            age = (t - at) % duration
+            if age < decay * 6:
+                crackle += strength * math.exp(-age / decay)
+        raw.append(.55 * hum * wobble + hiss[index] * (.18 + .55 * min(1.0, crackle)))
+    scale_to = peak / max(abs(value) for value in raw)
+    return array("h", (round(value * scale_to * 32767) for value in raw))
+
+
+def write(path, samples):
+    """Write mono 16-bit PCM samples at RATE to a WAV file."""
+    with wave.open(str(path), "wb") as output:
+        output.setparams((1, 2, RATE, len(samples), "NONE", "not compressed"))
+        output.writeframes(samples.tobytes())
 
 
 if __name__ == "__main__":

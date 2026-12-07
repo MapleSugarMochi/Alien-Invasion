@@ -15,6 +15,18 @@ FPS = 60
 LEVELS = (1, 2, 3)
 PLAYER_SPEED, PLAYER_RADIUS, PLAYER_HP = 340.0, 14, 100
 BACKGROUND = (11, 17, 24)
+
+# Special weapons (Q missiles, E chain arc) replace the basic gun for this long.
+SPECIAL_WEAPON_DURATION = 10.0
+# The chain arc is a continuous beam. It locks the target nearest the aim
+# anywhere on screen and keeps it until another target is clearly nearer the
+# aim (by ARC_SWITCH_MARGIN pixels). It then jumps to the nearest unhit target
+# within ARC_JUMP pixels, up to three targets. Damage is per second for the
+# 1st, 2nd and 3rd target, applied every ARC_TICK seconds.
+ARC_DPS = (72, 52, 40)
+ARC_JUMP = 200
+ARC_SWITCH_MARGIN = 80
+ARC_TICK = .1
 CYAN = (131, 198, 201)
 
 

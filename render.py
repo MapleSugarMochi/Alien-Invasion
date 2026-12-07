@@ -9,11 +9,11 @@ from pathlib import Path
 import pygame
 from pygame import Vector2
 
-from settings import BACKGROUND, CYAN, HEIGHT, HUD_HEIGHT, WIDTH
+from settings import CYAN, HEIGHT, HUD_HEIGHT, WIDTH
 from resources import Resources
 from vfx import VisualEffects
 from preferences import DEFAULT_BINDINGS
-from art import (ARC, CORAL, HEALTH, ICE, INK, LINE, MISSILE, MUTED, PANEL,
+from art import (CORAL, ICE, INK, LINE, MISSILE, MUTED, PANEL,
                  PANEL_ACTIVE, PAPER, SLATE, corner_frame)
 
 
@@ -99,6 +99,8 @@ class Renderer:
         for sound in set(game.sound_events):
             self.resources.play(sound)
         game.sound_events.clear()
+        # The arc beam hums for as long as it is linked to something.
+        self.resources.loop("arc_loop", game.state == "playing" and bool(game.arc_beam))
         if self.resources.audio_available:
             if game.state == "paused" or game.state == "settings" and game.settings_return_state == "paused":
                 pygame.mixer.music.pause()
@@ -263,24 +265,12 @@ class Renderer:
                 self.vfx.enemy_bullet_core(surface, projectile)
 
     def draw_effects(self, surface, game):
-        """Draw hit sparks, chain lightning, explosions and particles."""
+        """Draw hit sparks, the chain-lightning beam, explosions and particles."""
         vfx, t = self.vfx, game.time
         for until, pos, radius in game.effects:
             vfx.impact_glow(surface, pos, radius, max(0, until - t))
             self.draw_impact(surface, pos, radius, max(0, until - t))
-        for until, points in game.arc_effects:
-            # The zigzag depends only on the endpoints, not on the game RNG.
-            bolts = [Vector2(points[0])]
-            for index, (start, end) in enumerate(zip(points, points[1:])):
-                start, end = Vector2(start), Vector2(end)
-                side = (end - start).rotate(90)
-                if side.length_squared():
-                    side.scale_to_length(4 if index % 2 else -4)
-                bolts.extend((start.lerp(end, .35) + side, start.lerp(end, .7) - side, end))
-            if len(bolts) > 1:
-                vfx.arc_glow(surface, points, max(0, until - t))
-                pygame.draw.lines(surface, ARC, False, bolts, 2)
-                pygame.draw.aalines(surface, PAPER, False, bolts)
+        vfx.draw_arc_beam(surface, game)
         vfx.draw_bursts(surface, t)
         vfx.draw_particles(surface, t)
 

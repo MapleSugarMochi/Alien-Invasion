@@ -225,6 +225,11 @@ class Meteor:
         """True while the meteor still has hit points."""
         return self.hp > 0
 
+    @property
+    def on_screen(self):
+        """True when the center is inside the battle area (the arc can target it)."""
+        return 0 <= self.pos.x <= WIDTH and HUD_HEIGHT <= self.pos.y <= HEIGHT
+
     def update(self, dt: float) -> None:
         """Drift and rotate for one step."""
         self.previous = self.pos.copy()

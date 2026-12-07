@@ -1,8 +1,9 @@
 """Homing missiles, chain arc, charges and weapon switching."""
 import unittest
+import pygame
 from pygame import Vector2
 
-from entities import Boss, Enemy, Pickup, Player
+from entities import Boss, Enemy, Meteor, Pickup, Player
 from game import Game
 from weapons import ArcAttack, Missile, WeaponController, arc_chain
 
@@ -21,11 +22,13 @@ class SpecialWeaponTests(unittest.TestCase):
         self.assertIsInstance(weapons.try_fire(.4, player), Missile)
         self.assertFalse(weapons.try_activate("arc", .4))
         self.assertEqual(weapons.charges["arc"], 3)
-        weapons.try_fire(4.8, player)
-        weapons.expire(5)
+        weapons.try_fire(9.8, player)
+        weapons.expire(9.99)
+        self.assertEqual(weapons.active, "missile")
+        weapons.expire(10)
         self.assertEqual(weapons.active, "bullet")
-        self.assertAlmostEqual(weapons.ready_at, 5.2)
-        self.assertIsNone(weapons.try_fire(5.199, player))
+        self.assertAlmostEqual(weapons.ready_at, 10.2)
+        self.assertIsNone(weapons.try_fire(10.199, player))
 
     def test_pickup_capacity_and_recharging_during_active(self):
         game = Game(level=2)
@@ -62,21 +65,51 @@ class SpecialWeaponTests(unittest.TestCase):
         self.assertEqual([t.hp for t in game.enemies], [60, 100])
         self.assertFalse(shot.alive)
 
-    def test_arc_cone_boundaries_chain_and_damage(self):
+    def test_arc_locks_anywhere_on_screen_and_chains_nearest_within_200(self):
+        # The first target is nearest the aim with no range or facing limit;
+        # meteors count like enemies; jumps go to the nearest target within 200 px.
+        first = Enemy(1, Vector2(1000, 200))
+        meteor = Meteor(2, Vector2(1150, 200))
+        third = Enemy(3, Vector2(1150, 380))
+        far = Enemy(4, Vector2(100, 650))
+        chain = arc_chain(Vector2(990, 210), [far, third, meteor, first])
+        self.assertEqual([t.id for t in chain], [1, 2, 3])
+        self.assertEqual([t.id for t in arc_chain(Vector2(990, 210), [first, Enemy(5, Vector2(1201, 200))])], [1])
+        behind = arc_chain(Vector2(100, 640), [far, first])
+        self.assertEqual([t.id for t in behind], [4])
+
+    def test_arc_keeps_locked_target_until_another_is_clearly_nearer(self):
+        a, b = Enemy(1, Vector2(600, 300)), Enemy(2, Vector2(900, 300))
+        # Aim at 720: A is 120 px away, B 180 px. B is within the 80 px margin, so it stays.
+        self.assertEqual(arc_chain(Vector2(720, 300), [a, b])[0].id, 1)
+        self.assertEqual(arc_chain(Vector2(720, 300), [a, b], locked_id=2)[0].id, 2)
+        # Aim at 700: B is 100 px further than A, beyond the margin, so the beam switches.
+        self.assertEqual(arc_chain(Vector2(700, 300), [a, b], locked_id=2)[0].id, 1)
+
+    def test_arc_damage_is_per_second_with_exact_totals(self):
         game = Game(level=2)
-        game.player.pos.update(400, 400)
-        game.player.direction.update(1, 0)
-        enemies = [Enemy(1, Vector2(600, 600), hp=50), Enemy(2, Vector2(700, 600), hp=50),
-                   Enemy(3, Vector2(790, 600), hp=50), Enemy(4, Vector2(350, 400), hp=50)]
-        chain = arc_chain(game.player, enemies[0].pos, enemies)
-        self.assertEqual([e.id for e in chain], [1, 2, 3])
-        game.enemies = enemies
+        targets = [Enemy(1, Vector2(1000, 500), hp=500), Enemy(2, Vector2(1100, 500), hp=500),
+                   Enemy(3, Vector2(1200, 500), hp=500)]
+        for _ in range(10):
+            game.fire_arc(targets)
+        self.assertEqual([500 - t.hp for t in targets], [72, 52, 40])
+
+    def test_holding_fire_keeps_a_continuous_beam(self):
+        game = Game(level=2)
+        game.wave.queue.clear()
+        game.meteors.clear()
+        target = Enemy(1, Vector2(1000, 500), hp=500)
+        game.enemies = [target]
         game.weapons.charges["arc"] = 3
         game.weapons.try_activate("arc", 0)
         game.input.fire = True
-        game.input.aim = enemies[0].pos.copy()
-        game.fire_weapon()
-        self.assertEqual([e.hp for e in enemies], [32, 37, 40, 50])
+        game.input.aim.update(200, 600)
+        game.update(.35)
+        self.assertEqual(game.arc_beam, [target])
+        self.assertLess(target.hp, 500)
+        game.handle_events([pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=(200, 600))])
+        game.update(.05)
+        self.assertEqual(game.arc_beam, [])
 
     def test_empty_arc_uses_cooldown_and_entry_boss_is_excluded(self):
         weapons = WeaponController()
@@ -85,11 +118,11 @@ class SpecialWeaponTests(unittest.TestCase):
         result = weapons.try_fire(0, Player(), Vector2(640, 180), [])
         self.assertIsInstance(result, ArcAttack)
         self.assertFalse(result.targets)
-        self.assertIsNone(weapons.try_fire(.1, Player()))
+        self.assertIsNone(weapons.try_fire(.05, Player()))
         game = Game(level=2)
         boss = Boss(1, game.difficulty)
         boss.pos.update(640, 180)
-        self.assertFalse(arc_chain(game.player, boss.pos, [boss]))
+        self.assertFalse(arc_chain(boss.pos, [boss]))
 
     def test_drop_random_branches_do_not_depend_on_capacity(self):
         class ChoiceRandom:
@@ -119,7 +152,7 @@ class SpecialWeaponTests(unittest.TestCase):
         game.update(0)
         self.assertEqual(game.weapons.active, "arc")
         game.weapons.charges["arc"] = 3
-        game.time = 5
+        game.time = 10
         game.handle_events([press])
         game.update(0)
         self.assertEqual(game.weapons.active, "bullet")

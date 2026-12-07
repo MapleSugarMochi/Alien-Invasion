@@ -113,6 +113,7 @@ class VisualEffects:
         self.shakes = []
         self.trails = {}
         self.smoke_at = {}
+        self.arc_spark_at = 0.0
         self.hurt_at = -10.0
         self.last_time = None
         self.hp_ghost = None
@@ -162,11 +163,16 @@ class VisualEffects:
                 self.boss_ghost = max(boss.hp, self.boss_ghost - boss.max_hp * .35 * dt)
             self._boss_sparks(boss, now)
         self._missile_trails(game, now)
+        self._arc_sparks(game, now)
 
     def _spawn(self, event):
         kind, t, pos = event["kind"], event["time"], event["pos"]
         rng = self.rng
         if kind == "hit":
+            if event.get("source") == "arc":
+                # The beam hits ten times a second; its impact glow and sparks
+                # show the contact instead of a strobing white flash.
+                return
             self.flash[event["id"]] = t + HIT_FLASH
             for _ in range(2):
                 angle = rng.uniform(0, 360)
@@ -235,6 +241,23 @@ class VisualEffects:
             if boss.phase == 3 and rng.random() < .35:
                 self.particles.append(Particle(self.spark_next, .5, point, (0, 20), "ember", EMBER, drag=1, size=4))
             self.spark_next += interval
+
+    def _arc_sparks(self, game, now):
+        """Throw small sparks off every target the arc beam is touching."""
+        if not game.arc_beam or game.state != "playing":
+            self.arc_spark_at = now
+            return
+        if now - self.arc_spark_at < .05:
+            return
+        self.arc_spark_at = now
+        for target in game.arc_beam:
+            if target.hp <= 0:
+                continue
+            for _ in range(2):
+                angle = self.rng.uniform(0, 360)
+                self.particles.append(Particle(now, self.rng.uniform(.12, .22), target.pos,
+                                               Vector2(0, 1).rotate(angle) * self.rng.uniform(140, 280),
+                                               "spark", self.rng.choice((ARC, PAPER, HOT)), drag=7, size=7))
 
     def _missile_trails(self, game, now):
         alive = set()
@@ -341,12 +364,101 @@ class VisualEffects:
             self.glow.draw(surface, HOT, pos, radius * .45, 1 - p * 4)
         pygame.draw.circle(surface, scale(color, .9 * (1 - p)), pos, max(2, round(radius * (.3 + .8 * ease_out(p)))), 2)
 
-    def arc_glow(self, surface, points, remaining):
-        """Draw glows on the chain-lightning endpoints."""
-        k = max(0.0, min(1.0, remaining / .12))
-        for point in points[1:]:
-            self.glow.draw(surface, ARC, point, 22, .55 * k)
-        self.glow.draw(surface, ARC, points[0], 14, .4 * k)
+    @staticmethod
+    def beam_nodes(game):
+        """Muzzle position followed by every arc target that is still alive."""
+        targets = [t for t in game.arc_beam if t.hp > 0]
+        if not targets:
+            return []
+        muzzle = game.player.pos + game.player.direction * 26
+        return [muzzle] + [Vector2(t.pos) for t in targets]
+
+    def draw_arc_beam(self, surface, game):
+        """Draw the continuous chain-lightning beam.
+
+        Each link is a bolt whose sideways offset is a sum of travelling sine
+        waves pinned to zero at both ends. The waves move smoothly with game
+        time, so the bolt ripples and flows instead of jumping between random
+        shapes, and it freezes when the game is paused.
+        """
+        nodes = self.beam_nodes(game)
+        if not nodes:
+            return
+        t = game.time
+        for index, (start, end) in enumerate(zip(nodes, nodes[1:])):
+            fade = (1.0, .85, .7)[min(index, 2)]
+            self._bolt(surface, start, end, t, index * 3.7, fade)
+        self.glow.draw(surface, ARC, nodes[0], 20, .55 + .1 * math.sin(t * 29))
+        self.glow.draw(surface, HOT, nodes[0], 9, .5)
+        for node in nodes[1:]:
+            pulse = .5 + .5 * math.sin(t * 23 + node.x * .05)
+            self.glow.draw(surface, ARC, node, 26, .45 + .2 * pulse)
+            self.glow.draw(surface, HOT, node, 10, .35 + .25 * pulse)
+
+    @staticmethod
+    def _bolt_points(start, end, t, seed, amplitude, speed=1.0):
+        """Points of one bolt: smooth travelling waves, zero offset at both ends."""
+        direction = end - start
+        length = direction.length()
+        if length < 1:
+            return [start, end]
+        along = direction / length
+        side = along.rotate(90)
+        count = max(8, int(length / 12))
+        points = []
+        for k in range(count + 1):
+            s = k / count
+            u = s * length
+            envelope = math.sin(math.pi * s) ** .8
+            wave = (.55 * math.sin(u * .045 - t * 9 * speed + seed * 1.7)
+                    + .28 * math.sin(u * .11 + t * 13 * speed + seed * 4.1)
+                    + .12 * math.sin(u * .27 - t * 23 * speed + seed * 2.3)
+                    + .05 * math.sin(u * .63 + t * 41 * speed + seed * .7))
+            points.append(start + along * u + side * (amplitude * envelope * wave))
+        return points
+
+    def _bolt(self, surface, start, end, t, seed, fade):
+        """Draw one link: soft glow, outer halo, a second thin strand, bright core and forks."""
+        length = start.distance_to(end)
+        amplitude = min(20.0, 6 + length * .035)
+        main = self._bolt_points(start, end, t, seed, amplitude)
+        strand = self._bolt_points(start, end, t * 1.3, seed + 11.3, amplitude * .7, speed=1.4)
+        flicker = .88 + .12 * math.sin(t * 37 + seed)
+        for point in main[::3]:
+            self.glow.draw(surface, ARC, point, 18, .3 * fade * flicker)
+        pygame.draw.lines(surface, scale(ARC, .35 * fade), False, main, 7)
+        pygame.draw.lines(surface, scale(ARC, .8 * fade * flicker), False, main, 3)
+        pygame.draw.aalines(surface, scale(ARC, .75 * fade), False, strand)
+        pygame.draw.aalines(surface, scale(HOT, fade * flicker), False, main)
+        self._forks(surface, main, t, seed, fade)
+
+    @staticmethod
+    def _hash(value):
+        """Deterministic pseudo-random number in [0, 1) (no RNG state used)."""
+        return (math.sin(value * 12.9898) * 43758.5453) % 1.0
+
+    def _forks(self, surface, points, t, seed, fade):
+        """Short side branches that grow and fade on a cycle, so they never pop."""
+        if len(points) < 6:
+            return
+        for slot in range(3):
+            period = .32 + .07 * slot
+            phase = t / period + slot * .37 + seed
+            cycle, q = int(phase), phase % 1.0
+            life = math.sin(math.pi * q)
+            base = 1000 * slot + cycle + seed * 7
+            index = int((.2 + .6 * self._hash(base)) * (len(points) - 1))
+            origin = points[index]
+            heading = (points[min(index + 1, len(points) - 1)] - points[max(index - 1, 0)])
+            if not heading.length_squared():
+                continue
+            heading = heading.normalize().rotate((1 if self._hash(base + .5) > .5 else -1) * (25 + 30 * self._hash(base + .9)))
+            reach = (16 + 26 * self._hash(base + 1.3)) * life
+            branch = [origin]
+            for step in (1, 2, 3):
+                bend = heading.rotate(90) * (4 * math.sin(t * 17 + step * 2.1 + base))
+                branch.append(origin + heading * reach * step / 3 + bend * step / 3)
+            pygame.draw.aalines(surface, scale(ARC, .9 * life * fade), False, branch)
 
     def pickup(self, surface, pickup, t):
         """Draw a pickup's breathing ring.

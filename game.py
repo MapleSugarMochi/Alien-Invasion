@@ -16,7 +16,7 @@ from geometry import moving_hit
 from localization import DEFAULT_LANGUAGE, TEXT, translate
 from preferences import DEFAULT_BINDINGS, Preferences, key_name, valid_key
 from weapons import ArcAttack, Missile, Projectile, SupportController, WeaponController
-from settings import BOSS_SCORE, DIFFICULTIES, ENEMY_STATS, HEIGHT, HUD_HEIGHT, LEVEL_CONFIGS, LEVELS, TUTORIAL_DIFFICULTY, WIDTH
+from settings import ARC_DPS, ARC_TICK, BOSS_SCORE, DIFFICULTIES, ENEMY_STATS, HEIGHT, HUD_HEIGHT, LEVEL_CONFIGS, LEVELS, TUTORIAL_DIFFICULTY, WIDTH
 from waves import WaveController
 from tutorial import TutorialController
 
@@ -102,7 +102,10 @@ class Game:
         self.selected_difficulty = difficulty
         self.hover = Vector2(-1, -1)
         self.commands = []
-        self.arc_effects = []
+        # Targets linked by the arc beam on its latest tick (display and sound
+        # read this), and fractional beam damage carried between ticks.
+        self.arc_beam = []
+        self.arc_carry = {}
         self.energy_units = 0
         self.support = SupportController()
         self.settings_return_state = "main_menu"
@@ -366,6 +369,7 @@ class Game:
         self.meteor_warning = None
         self.support.cancel()
         self.energy_units = 0
+        self.arc_beam = []
 
     def next_id(self):
         """Return a new unique entity id."""
@@ -676,7 +680,6 @@ class Game:
         self.projectiles = [p for p in self.projectiles if p.alive]
         self.enemy_bullets = [p for p in self.enemy_bullets if p.alive]
         self.effects = [e for e in self.effects if e[0] > self.time]
-        self.arc_effects = [e for e in self.arc_effects if e[0] > self.time]
         self.timed_events()
         self.fire_weapon()
 
@@ -746,25 +749,48 @@ class Game:
     def fire_weapon(self):
         """Fire the active weapon while the button is held over the battle area."""
         if self.tutorial and (self.tutorial.transitioning or self.tutorial.step == 1 or self.state != "playing"):
+            self.arc_beam = []
             return
-        if self.player.hp > 0 and not (self.boss and self.boss.hp <= 0) and self.input.fire and self.input.in_battle:
-            projectile = self.weapons.try_fire(self.time, self.player, self.input.display_aim, self.targets)
-            if projectile:
-                if self.tutorial:
-                    self.tutorial.last_fire = self.time
-                self.sound_events.append(self.weapons.active)
-                self.visual("shot", self.player.pos + self.player.direction * 26,
-                            direction=self.player.direction.copy(), weapon=self.weapons.active)
-                if isinstance(projectile, ArcAttack):
-                    if self.tutorial:
-                        self.tutorial.on_arc(self, projectile.targets)
-                    points = [self.player.pos.copy()] + [t.pos.copy() for t in projectile.targets]
-                    for target, damage in zip(projectile.targets, (18, 13, 10)):
-                        self.apply_damage(target, damage, "arc")
-                    if len(points) > 1:
-                        self.arc_effects.append((self.time + .12, points))
-                else:
-                    self.projectiles.append(projectile)
+        firing = (self.player.hp > 0 and not (self.boss and self.boss.hp <= 0)
+                  and self.input.fire and self.input.in_battle)
+        if not (firing and self.weapons.active == "arc"):
+            self.arc_beam = []
+        if not firing:
+            return
+        projectile = self.weapons.try_fire(self.time, self.player, self.input.display_aim,
+                                           self.targets + self.meteors)
+        if not projectile:
+            return
+        if self.tutorial:
+            self.tutorial.last_fire = self.time
+        if isinstance(projectile, ArcAttack):
+            self.fire_arc(projectile.targets)
+            return
+        self.sound_events.append(self.weapons.active)
+        self.visual("shot", self.player.pos + self.player.direction * 26,
+                    direction=self.player.direction.copy(), weapon=self.weapons.active)
+        self.projectiles.append(projectile)
+
+    def fire_arc(self, targets):
+        """Apply one tick of the continuous arc beam.
+
+        Damage is per second (ARC_DPS for the 1st, 2nd and 3rd target). Each
+        tick adds dps * ARC_TICK to a per-target carry and applies only the whole
+        points, so integer health still receives the exact damage per second.
+        """
+        if targets and not self.arc_beam:
+            self.sound_events.append("arc")
+        self.arc_beam = list(targets)
+        if self.tutorial:
+            self.tutorial.on_arc(self, targets)
+        linked = {target.id for target in targets}
+        self.arc_carry = {key: value for key, value in self.arc_carry.items() if key in linked}
+        for target, dps in zip(targets, ARC_DPS):
+            carry = self.arc_carry.get(target.id, 0.0) + dps * ARC_TICK
+            whole = int(carry + 1e-9)
+            if whole:
+                self.apply_damage(target, whole, "arc")
+            self.arc_carry[target.id] = carry - whole
 
     def try_support(self):
         """Start fire support if energy is full and none is running.
@@ -897,7 +923,7 @@ class Game:
         actual = min(target.hp, max(1, int(amount)))
         target.hp -= actual
         if isinstance(target, (Enemy, Boss)):
-            self.visual("hit", target.pos, id=target.id)
+            self.visual("hit", target.pos, id=target.id, source=source)
         elif isinstance(target, Meteor) and target.hp == 0:
             self.visual("meteor_break", target.pos, radius=target.radius)
         if isinstance(target, (Enemy, Boss)) and not self.support.active and source in ("bullet", "missile", "missile_splash", "arc"):

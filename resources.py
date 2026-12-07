@@ -18,7 +18,7 @@ class Resources:
                     "meteor_small": (64, 64), "meteor_large": (96, 96)}
     icon_sizes = {"health": 48, "missile": 48, "arc": 48, "support": 48,
                   "crosshair": 32, "lock": 48, "explosion": 80, "pulse": 18}
-    sound_names = ("bullet", "missile", "explosion", "arc", "pickup", "hurt", "lock", "support", "phase")
+    sound_names = ("bullet", "missile", "explosion", "arc", "pickup", "hurt", "lock", "support", "phase", "arc_loop")
 
     def __init__(self):
         self.images = {}
@@ -104,6 +104,23 @@ class Resources:
         if self.audio_available and name in self.sounds:
             self.channels[name].set_volume(self.sfx_volume)
             self.channels[name].play(self.sounds[name])
+
+    def loop(self, name, playing, volume=.7):
+        """Keep a looping sound running while `playing` is true, else fade it out.
+
+        Args:
+            name: Sound name, e.g. "arc_loop".
+            playing: Whether the loop should be audible this frame.
+            volume: Loudness relative to the sound-effect volume.
+        """
+        if not self.audio_available or name not in self.sounds:
+            return
+        channel = self.channels[name]
+        channel.set_volume(self.sfx_volume * volume)
+        if playing and not channel.get_busy():
+            channel.play(self.sounds[name], loops=-1, fade_ms=60)
+        elif not playing and channel.get_busy():
+            channel.fadeout(150)
 
     def set_volumes(self, sfx, music):
         """Set sound-effect and music volume (0-1)."""
