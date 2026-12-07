@@ -1,5 +1,6 @@
 """精灵、HUD、菜单与反馈；draw 不改变战斗生命或计时。"""
 import math
+import os
 from pathlib import Path
 
 import pygame
@@ -13,9 +14,33 @@ from art import (ARC, CORAL, HEALTH, ICE, INK, LINE, MISSILE, MUTED, PANEL,
                  PANEL_ACTIVE, PAPER, SLATE, corner_frame)
 
 
+def find_cjk_font():
+    """优先用系统字体索引；索引读取失败时直接查 Windows 字体目录。
+
+    pygame 2.6.1 遇到注册表中非字符串的字体条目会抛 TypeError，
+    此时不应让游戏无法启动。都找不到则返回 None，使用 pygame 默认字体。
+    """
+    try:
+        found = pygame.font.match_font(["microsoftyahei", "simhei", "simsun"])
+        if found:
+            return found
+    except Exception:
+        pass
+    if os.name != "nt":
+        return None
+    folder = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    for name in ("msyh.ttc", "msyh.ttf", "simhei.ttf", "simsun.ttc"):
+        try:
+            if (folder / name).is_file():
+                return str(folder / name)
+        except OSError:
+            continue
+    return None
+
+
 class Renderer:
     def __init__(self) -> None:
-        self.font_path = pygame.font.match_font(["microsoftyahei", "simhei", "simsun"])
+        self.font_path = find_cjk_font()
         # 系统字体索引可能把同家族的 Light 文件选为默认；优先使用常规字重。
         if self.font_path and Path(self.font_path).name.lower() == "msyhl.ttc":
             regular = Path(self.font_path).with_name("msyh.ttc")
