@@ -106,26 +106,14 @@ class Renderer:
                 pygame.mixer.music.unpause()
 
     def draw(self, surface, game) -> None:
-        """Draw one complete frame for the current game state."""
-        tr = game.text
-        menu = game.state in ("main_menu", "level_select", "settings")
-        if menu:
-            surface.blit(self.menu_space, (0, 0))
-            self.vfx.draw_stars(surface, game.ui_time)
-            title = tr({"main_menu": "title", "level_select": "levels_title", "settings": "settings_title"}[game.state])
-            heading = self.large_font.render(title, True, PAPER)
-            surface.blit(heading, heading.get_rect(center=(640, 155 if game.state == "main_menu" else 70)))
-            if game.state == "main_menu":
-                self.sprite(surface, "player", Vector2(640, 290))
-                self.text(surface, tr("tagline"), (640, 215), MUTED, anchor="midtop")
-                pygame.draw.line(surface, LINE, (580, 348), (700, 348))
-            elif game.state == "settings":
-                self.draw_controls(surface, game)
-                self.draw_settings(surface, game)
-            else:
-                self.text(surface, tr("level_hint"), (640, 135), MUTED, anchor="midtop")
-                self.text(surface, tr("difficulty"), (350, 557), MUTED, anchor="topright")
-            self.draw_buttons(surface, game)
+        """Draw one complete frame for the current game state.
+
+        Battle frames are built from bottom to top: world layer (moved by
+        screen shake), damage vignette, HUD, status text, crosshair, tutorial
+        panel, and finally the pause / result overlay.
+        """
+        if game.state in ("main_menu", "level_select", "settings"):
+            self.draw_menu(surface, game)
             return
         vfx = self.vfx
         vfx.sync(game)
@@ -135,6 +123,37 @@ class Renderer:
         surface.blit(self.world, vfx.shake_offset(game))
         vfx.draw_vignette(surface, game)
         self.draw_hud(surface, game)
+        self.draw_status(surface, game)
+        self.draw_crosshair(surface, game.input.display_aim)
+        if game.tutorial and game.state == "playing":
+            self.draw_tutorial(surface, game)
+            self.draw_buttons(surface, game)
+        if game.state != "playing":
+            self.draw_overlay(surface, game, end)
+
+    def draw_menu(self, surface, game):
+        """Draw the main menu, level select or settings screen."""
+        tr = game.text
+        surface.blit(self.menu_space, (0, 0))
+        self.vfx.draw_stars(surface, game.ui_time)
+        title = tr({"main_menu": "title", "level_select": "levels_title", "settings": "settings_title"}[game.state])
+        heading = self.large_font.render(title, True, PAPER)
+        surface.blit(heading, heading.get_rect(center=(640, 155 if game.state == "main_menu" else 70)))
+        if game.state == "main_menu":
+            self.sprite(surface, "player", Vector2(640, 290))
+            self.text(surface, tr("tagline"), (640, 215), MUTED, anchor="midtop")
+            pygame.draw.line(surface, LINE, (580, 348), (700, 348))
+        elif game.state == "settings":
+            self.draw_controls(surface, game)
+            self.draw_settings(surface, game)
+        else:
+            self.text(surface, tr("level_hint"), (640, 135), MUTED, anchor="midtop")
+            self.text(surface, tr("difficulty"), (350, 557), MUTED, anchor="topright")
+        self.draw_buttons(surface, game)
+
+    def draw_status(self, surface, game):
+        """Draw the level / wave line, the boss health bar and boss warnings."""
+        tr = game.text
         phase_key = "boss_approach" if game.phase == "boss_warning" else game.phase
         if game.tutorial:
             self.text(surface, tr("tutorial_status", step=game.tutorial.step,
@@ -146,7 +165,7 @@ class Renderer:
         if game.boss and game.boss.hp > 0:
             boss = game.boss
             pygame.draw.rect(surface, SLATE, (455, 99, 370, 4))
-            ghost = vfx.boss_ghost if vfx.boss_ghost is not None else boss.hp
+            ghost = self.vfx.boss_ghost if self.vfx.boss_ghost is not None else boss.hp
             pygame.draw.rect(surface, PAPER, (455, 99, int(370 * ghost / boss.max_hp), 4))
             pygame.draw.rect(surface, CORAL, (455, 99, int(370 * boss.hp / boss.max_hp), 4))
             self.label(surface, tr("boss_status", hp=boss.hp, max_hp=boss.max_hp, phase=boss.phase),
@@ -155,54 +174,69 @@ class Renderer:
                 self.text(surface, tr("phase_transition"), (640, 250), anchor="midtop")
         if game.phase == "boss_warning":
             self.text(surface, tr("boss_warning"), (640, 300), CORAL, anchor="midtop")
-        aim = game.input.display_aim
+
+    @staticmethod
+    def draw_crosshair(surface, aim):
+        """Draw the mouse crosshair with an open center."""
         for offset in (-1, 1):
             pygame.draw.line(surface, PAPER, aim + Vector2(offset * 5, 0), aim + Vector2(offset * 11, 0))
             pygame.draw.line(surface, PAPER, aim + Vector2(0, offset * 5), aim + Vector2(0, offset * 11))
-        if game.tutorial and game.state == "playing":
-            self.draw_tutorial(surface, game)
-            self.draw_buttons(surface, game)
-        if game.state != "playing":
-            if end:
-                # During the ending the overlay darkens gradually; text and buttons
-                # stay visible and clickable throughout.
-                self.overlay.set_alpha(round(150 + 105 * vfx.end_progress(game)))
-            else:
-                self.overlay.set_alpha(255)
-            surface.blit(self.overlay, (0, 0))
-            if end:
-                # Draw the explosions above the overlay but below the text so they stay bright.
-                offset = vfx.shake_offset(game)
-                layer = self.end_layer
-                layer.fill((0, 0, 0))
-                vfx.draw_end(layer, game)
-                surface.blit(layer, offset, special_flags=pygame.BLEND_ADD)
-            if game.state == "paused":
-                self.text(surface, tr("paused", binding=game.binding_name("pause")), (640, 280), anchor="midtop")
-            elif game.state == "tutorial_complete":
-                self.text(surface, tr("tutorial_complete"), (640, 110), CYAN, anchor="midtop")
-                for index in range(8):
-                    self.text(surface, f"[OK] {tr(f'tutorial_title_{index + 1}')}",
-                              (210 + (index // 4) * 520, 170 + (index % 4) * 33))
-                self.text(surface, tr("tutorial_summary", seconds=game.time, count=game.tutorial.retries),
-                          (640, 325), anchor="midtop")
-            elif game.state == "tutorial_retry":
-                self.text(surface, tr("tutorial_retry"), (640, 280), anchor="midtop")
-                self.text(surface, tr(f"tutorial_title_{game.tutorial.step}"), (640, 330), anchor="midtop")
-            else:
-                self.text(surface, tr(game.state), (640, 255), anchor="midtop")
-                self.text(surface, tr("result", score=game.score, kills=game.kills, seconds=game.time), (640, 330), anchor="midtop")
-            self.draw_buttons(surface, game)
+
+    def draw_overlay(self, surface, game, end):
+        """Draw the dark overlay, any ending explosions, the message and buttons."""
+        tr, vfx = game.text, self.vfx
+        if end:
+            # During the ending the overlay darkens gradually; text and buttons
+            # stay visible and clickable throughout.
+            self.overlay.set_alpha(round(150 + 105 * vfx.end_progress(game)))
+        else:
+            self.overlay.set_alpha(255)
+        surface.blit(self.overlay, (0, 0))
+        if end:
+            # Draw the explosions above the overlay but below the text so they stay bright.
+            offset = vfx.shake_offset(game)
+            layer = self.end_layer
+            layer.fill((0, 0, 0))
+            vfx.draw_end(layer, game)
+            surface.blit(layer, offset, special_flags=pygame.BLEND_ADD)
+        if game.state == "paused":
+            self.text(surface, tr("paused", binding=game.binding_name("pause")), (640, 280), anchor="midtop")
+        elif game.state == "tutorial_complete":
+            self.text(surface, tr("tutorial_complete"), (640, 110), CYAN, anchor="midtop")
+            for index in range(8):
+                self.text(surface, f"[OK] {tr(f'tutorial_title_{index + 1}')}",
+                          (210 + (index // 4) * 520, 170 + (index % 4) * 33))
+            self.text(surface, tr("tutorial_summary", seconds=game.time, count=game.tutorial.retries),
+                      (640, 325), anchor="midtop")
+        elif game.state == "tutorial_retry":
+            self.text(surface, tr("tutorial_retry"), (640, 280), anchor="midtop")
+            self.text(surface, tr(f"tutorial_title_{game.tutorial.step}"), (640, 330), anchor="midtop")
+        else:
+            self.text(surface, tr(game.state), (640, 255), anchor="midtop")
+            self.text(surface, tr("result", score=game.score, kills=game.kills, seconds=game.time), (640, 330), anchor="midtop")
+        self.draw_buttons(surface, game)
 
     def draw_world(self, surface, game):
         """Draw the battle layer: background, entities, projectiles and effects.
 
         This layer is drawn to its own surface so screen shake can move it while
-        the HUD stays still.
+        the HUD stays still. Layers go from back to front.
         """
-        vfx, t = self.vfx, game.time
+        t = game.time
         surface.blit(self.space, (0, 0))
-        vfx.draw_stars(surface, t)
+        self.vfx.draw_stars(surface, t)
+        self.draw_ships(surface, game)
+        for meteor in game.meteors:
+            self.sprite(surface, "meteor_small" if meteor.radius == 22 else "meteor_large", meteor.pos, meteor.angle)
+        self.draw_projectiles(surface, game)
+        self.draw_effects(surface, game)
+        self.draw_support_locks(surface, game)
+        self.draw_pickups(surface, game)
+        self.draw_player(surface, game)
+
+    def draw_ships(self, surface, game):
+        """Draw enemies and the boss with engine glows, hit flashes and attack telegraphs."""
+        vfx, t = self.vfx, game.time
         for enemy in game.enemies:
             vfx.thruster(surface, enemy, t)
             self.sprite(surface, enemy.kind, enemy.pos, 180, .8 if vfx.flashing(enemy.id, t) else 0)
@@ -219,13 +253,18 @@ class Renderer:
             visible, flash = vfx.boss_visible(game)
             if visible:
                 self.sprite(surface, "boss", boss.pos, 180, .6 if flash else 0)
-        for meteor in game.meteors:
-            self.sprite(surface, "meteor_small" if meteor.radius == 22 else "meteor_large", meteor.pos, meteor.angle)
+
+    def draw_projectiles(self, surface, game):
+        """Draw player and enemy projectiles with their glows."""
         for projectile in game.projectiles + game.enemy_bullets:
-            vfx.projectile_glow(surface, projectile)
+            self.vfx.projectile_glow(surface, projectile)
             self.draw_projectile(surface, projectile)
             if projectile.source == "enemy":
-                vfx.enemy_bullet_core(surface, projectile)
+                self.vfx.enemy_bullet_core(surface, projectile)
+
+    def draw_effects(self, surface, game):
+        """Draw hit sparks, chain lightning, explosions and particles."""
+        vfx, t = self.vfx, game.time
         for until, pos, radius in game.effects:
             vfx.impact_glow(surface, pos, radius, max(0, until - t))
             self.draw_impact(surface, pos, radius, max(0, until - t))
@@ -244,6 +283,10 @@ class Renderer:
                 pygame.draw.aalines(surface, PAPER, False, bolts)
         vfx.draw_bursts(surface, t)
         vfx.draw_particles(surface, t)
+
+    def draw_support_locks(self, surface, game):
+        """Draw support lock-on brackets and the incoming strikes from off screen."""
+        t = game.time
         targets = {target.id: target for target in game.targets}
         for round_ in game.support.rounds:
             if round_.hit:
@@ -260,22 +303,29 @@ class Renderer:
                 if round_.launched:
                     flight = max(0, min(1, (t - round_.start - .4) / .25))
                     pos = Vector2(WIDTH + 40, 110).lerp(target.pos, flight)
-                    vfx.glow.draw(surface, ICE, pos, 14, .6)
+                    self.vfx.glow.draw(surface, ICE, pos, 14, .6)
                     pygame.draw.line(surface, ICE, pos, pos - Vector2(28, -12), 3)
                     pygame.draw.aaline(surface, PAPER, pos, pos - Vector2(22, -9))
+
+    def draw_pickups(self, surface, game):
+        """Draw supply capsules and the warning for the next meteor."""
+        t = game.time
         for pickup in game.pickups:
-            if vfx.pickup(surface, pickup, t):
+            if self.vfx.pickup(surface, pickup, t):
                 self.sprite(surface, pickup.kind, pickup.pos)
         if game.meteor_warning:
             _, x, _ = game.meteor_warning
-            vfx.meteor_warning(surface, x, t)
+            self.vfx.meteor_warning(surface, x, t)
             pygame.draw.polygon(surface, MISSILE, [(x - 9, 116), (x + 9, 116), (x, 130)], 1)
-        end = vfx.end
+
+    def draw_player(self, surface, game):
+        """Draw the player's ship and engine; it blinks while invulnerable."""
+        t, end = game.time, self.vfx.end
         player_gone = end is not None and not end["big"] and game.ui_time - end["start"] >= end["final"]
         if not player_gone and (t >= game.player.invulnerable_until or int(t * 18) % 2):
             tail = game.player.pos - game.player.direction * 24
             tip = tail - game.player.direction * (10 + 3 * math.sin(t * 35))
-            vfx.player_glow(surface, tail)
+            self.vfx.player_glow(surface, tail)
             pygame.draw.line(surface, ICE, tail, tip, 3)
             pygame.draw.aaline(surface, PAPER, tail, tip)
             self.sprite(surface, "player", game.player.pos, Vector2(0, -1).angle_to(game.player.direction) * -1)

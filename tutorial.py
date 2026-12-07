@@ -286,65 +286,85 @@ class TutorialController:
                 self.complete(game)
 
     def update(self, game):
-        """Check the current step's goal once per sub-step."""
+        """Check the current step's goal once per sub-step.
+
+        Each step has its own small handler, chosen from a dispatch table.
+        """
         if self.transitioning or game.state != "playing":
             return
         if game.player.hp <= 0:
             game.state = "tutorial_retry"
             game.clear_battle_resources()
             return
-        if self.step == 2:
-            if game.enemies:
-                self.aim_target = game.enemies[0].pos.copy()
-            self.aim_seen |= (game.input.aim.distance_to(self.aim_origin) >= 80 and
-                              game.input.aim.distance_to(self.aim_target) < 80)
-            if self.progress < 3 and not game.enemies:
-                self.spawn_target(game, "scout", ((480, 640, 800)[self.progress], 260))
-            if self.progress >= 3 and not game.input.fire:
-                if self.released_at is None:
-                    self.released_at = game.time
+        handler = {2: self.update_aim, 3: self.update_meteor, 4: self.update_health,
+                   5: self.update_skill, 6: self.update_skill, 7: self.update_support,
+                   8: self.update_combat}.get(self.step)
+        if handler:
+            handler(game)
+
+    def update_aim(self, game):
+        """Step 2: destroy three targets, aim at one, then release the fire button."""
+        if game.enemies:
+            self.aim_target = game.enemies[0].pos.copy()
+        self.aim_seen |= (game.input.aim.distance_to(self.aim_origin) >= 80 and
+                          game.input.aim.distance_to(self.aim_target) < 80)
+        if self.progress < 3 and not game.enemies:
+            self.spawn_target(game, "scout", ((480, 640, 800)[self.progress], 260))
+        if self.progress >= 3 and not game.input.fire:
+            if self.released_at is None:
+                self.released_at = game.time
+        else:
+            self.released_at = None
+        if (self.progress >= 3 and self.aim_seen and self.released_at is not None and
+                game.time - self.released_at >= .4 and game.time - self.last_fire >= .4):
+            self.objective(game, "release_fire")
+            self.complete(game)
+
+    def update_health(self, game):
+        """Step 4: pick up a health capsule until health is full."""
+        if self.progress and game.player.hp == 100:
+            self.complete(game)
+        else:
+            self.supply(game, "health")
+
+    def skill_targets(self):
+        """Training target kind, positions and sway for the missile or arc step."""
+        if self.step == 5:
+            return "scout", ((480, 260), (800, 260)), True
+        return "shooter", TUTORIAL_ARC_TARGETS, False
+
+    def update_skill(self, game):
+        """Steps 5 and 6: charge, activate and succeed with the special weapon.
+
+        The step passes only after the weapon's 5 seconds end with a success;
+        ending without one restarts the step.
+        """
+        kind = "missile" if self.step == 5 else "arc"
+        if not self.skill_attempted:
+            if game.weapons.charges[kind] < 3:
+                self.supply(game, kind)
             else:
-                self.released_at = None
-            if (self.progress >= 3 and self.aim_seen and self.released_at is not None and
-                    game.time - self.released_at >= .4 and game.time - self.last_fire >= .4):
-                self.objective(game, "release_fire")
-                self.complete(game)
-        elif self.step == 3:
-            self.update_meteor(game)
-        elif self.step == 4:
-            if self.progress and game.player.hp == 100:
+                self.fill_targets(game, *self.skill_targets())
+        elif game.weapons.active == "bullet":
+            if self.skill_success:
+                self.objective(game, "weapon_restored")
                 self.complete(game)
             else:
-                self.supply(game, "health")
-        elif self.step in (5, 6):
-            kind = "missile" if self.step == 5 else "arc"
-            if not self.skill_attempted:
-                if game.weapons.charges[kind] < 3:
-                    self.supply(game, kind)
-                else:
-                    positions = ((480, 260), (800, 260)) if self.step == 5 else TUTORIAL_ARC_TARGETS
-                    self.fill_targets(game, "scout" if self.step == 5 else "shooter", positions, self.step == 5)
-            elif game.weapons.active == "bullet":
-                if self.skill_success:
-                    self.objective(game, "weapon_restored")
-                    self.complete(game)
-                else:
-                    self.retry(game, "tutorial_skill_retry")
-            elif not self.skill_success:
-                positions = ((480, 260), (800, 260)) if self.step == 5 else TUTORIAL_ARC_TARGETS
-                self.fill_targets(game, "scout" if self.step == 5 else "shooter", positions, self.step == 5)
-        elif self.step == 7:
-            if self.support_ended:
-                if self.support_hits and game.support.round_count == 5:
-                    self.complete(game)
-                else:
-                    self.retry(game, "tutorial_support_retry")
-            elif self.support_seen or (self.progress >= 5 and game.energy_units == 1000):
-                self.fill_targets(game, "scout", ((480, 260), (640, 260), (800, 260)))
-            elif not game.enemies:
-                self.spawn_target(game, "heavy", (640, 260))
-        elif self.step == 8:
-            self.update_combat(game)
+                self.retry(game, "tutorial_skill_retry")
+        elif not self.skill_success:
+            self.fill_targets(game, *self.skill_targets())
+
+    def update_support(self, game):
+        """Step 7: earn full energy on a heavy target, then run all five support rounds."""
+        if self.support_ended:
+            if self.support_hits and game.support.round_count == 5:
+                self.complete(game)
+            else:
+                self.retry(game, "tutorial_support_retry")
+        elif self.support_seen or (self.progress >= 5 and game.energy_units == 1000):
+            self.fill_targets(game, "scout", ((480, 260), (640, 260), (800, 260)))
+        elif not game.enemies:
+            self.spawn_target(game, "heavy", (640, 260))
 
     def lines(self, game):
         """Return the instruction lines for the current step.

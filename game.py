@@ -5,6 +5,7 @@ scoring, weapons, support and win/lose). The renderer only reads this state,
 so rules can be tested without a window.
 """
 from dataclasses import dataclass, field
+from functools import partial
 import random
 
 import pygame
@@ -259,58 +260,97 @@ class Game:
         return buttons
 
     def menu_action(self, action):
-        """Carry out a button action for the current screen."""
+        """Carry out a button action for the current screen.
+
+        Actions are looked up in dispatch tables instead of a long if/elif
+        chain. Each handler checks that its action is valid on the current
+        screen, so a stale click can never change an unrelated state.
+        """
         if action.startswith("tutorial_"):
-            if not self.tutorial:
-                return
-            if action == "tutorial_continue" and self.state == "playing":
-                self.tutorial.continue_intro(self)
-            elif action == "tutorial_settings" and self.state == "playing":
-                self.pause()
-                self.open_settings()
-            elif action == "tutorial_retry" and self.state == "tutorial_retry":
-                self.tutorial.retry(self, "tutorial_reset")
-            elif action == "tutorial_restart" and self.state in ("tutorial_retry", "tutorial_complete"):
-                self.start_session(self.selected_difficulty, 1)
-            elif action in ("tutorial_level_2", "tutorial_levels") and self.state in ("tutorial_retry", "tutorial_complete"):
-                selected = 2 if action == "tutorial_level_2" else 1
-                self.reset_session(self.selected_difficulty, menu=True, level=selected)
-                self.state = "level_select"
+            self._tutorial_action(action)
             return
-        if action in DIFFICULTIES:
-            if self.state == "level_select":
-                self.selected_difficulty = action
-        elif action == "level_select":
-            if self.state == "main_menu":
-                self.state = "level_select"
-        elif action in {f"level_{number}" for number in LEVELS}:
-            if self.state == "level_select":
-                self.start_session(self.selected_difficulty, int(action.removeprefix("level_")))
-        elif action == "resume":
-            self.resume()
-        elif action == "restart":
-            self.restart()
-        elif action == "menu":
-            self.to_menu()
-        elif action == "quit":
-            self.save_preferences()
-            self.running = False
-            self.clear_battle_resources()
-        elif action == "settings":
-            self.open_settings()
+        handler = self._menu_handlers().get(action)
+        if handler:
+            handler()
         elif self.state == "settings":
-            if action in ("language_en", "language_zh-CN"):
-                self.language = action.removeprefix("language_")
-            elif action == "settings_back":
-                self.close_settings()
-                return
-            elif action == "reset_keys":
-                self.preferences.reset_keys()
-            else:
-                return
-            self.editing_binding = None
-            self.dragging_slider = None
-            self.save_preferences()
+            self._settings_action(action)
+
+    def _menu_handlers(self):
+        """Map general button actions to their handlers."""
+        handlers = {
+            "level_select": self._open_level_select,
+            "resume": self.resume,
+            "restart": self.restart,
+            "menu": self.to_menu,
+            "quit": self._quit,
+            "settings": self.open_settings,
+        }
+        handlers.update({difficulty: partial(self._choose_difficulty, difficulty) for difficulty in DIFFICULTIES})
+        handlers.update({f"level_{number}": partial(self._enter_level, number) for number in LEVELS})
+        return handlers
+
+    def _open_level_select(self):
+        """Go from the main menu to level select."""
+        if self.state == "main_menu":
+            self.state = "level_select"
+
+    def _choose_difficulty(self, difficulty):
+        """Select a difficulty on the level select screen."""
+        if self.state == "level_select":
+            self.selected_difficulty = difficulty
+
+    def _enter_level(self, number):
+        """Start a level from the level select screen."""
+        if self.state == "level_select":
+            self.start_session(self.selected_difficulty, number)
+
+    def _quit(self):
+        """Save preferences and stop the main loop."""
+        self.save_preferences()
+        self.running = False
+        self.clear_battle_resources()
+
+    def _settings_action(self, action):
+        """Handle language, reset and back buttons on the settings screen."""
+        if action in ("language_en", "language_zh-CN"):
+            self.language = action.removeprefix("language_")
+        elif action == "settings_back":
+            self.close_settings()
+            return
+        elif action == "reset_keys":
+            self.preferences.reset_keys()
+        else:
+            return
+        self.editing_binding = None
+        self.dragging_slider = None
+        self.save_preferences()
+
+    def _tutorial_action(self, action):
+        """Handle tutorial buttons; each is valid only on certain screens."""
+        if not self.tutorial:
+            return
+        ended = ("tutorial_retry", "tutorial_complete")
+        handlers = {
+            "tutorial_continue": (("playing",), lambda: self.tutorial.continue_intro(self)),
+            "tutorial_settings": (("playing",), self._tutorial_settings),
+            "tutorial_retry": (("tutorial_retry",), lambda: self.tutorial.retry(self, "tutorial_reset")),
+            "tutorial_restart": (ended, lambda: self.start_session(self.selected_difficulty, 1)),
+            "tutorial_level_2": (ended, lambda: self._leave_tutorial(2)),
+            "tutorial_levels": (ended, lambda: self._leave_tutorial(1)),
+        }
+        states, handler = handlers.get(action, ((), None))
+        if self.state in states:
+            handler()
+
+    def _tutorial_settings(self):
+        """Pause the tutorial and open settings."""
+        self.pause()
+        self.open_settings()
+
+    def _leave_tutorial(self, selected_level):
+        """Return to level select with the given level highlighted."""
+        self.reset_session(self.selected_difficulty, menu=True, level=selected_level)
+        self.state = "level_select"
 
     def finish(self, result):
         """End the battle with "victory", "defeat" or "tutorial_complete"."""
@@ -370,94 +410,147 @@ class Game:
         self.commands.clear()
 
     def handle_events(self, events) -> None:
-        """Translate pygame events into state changes for the current screen."""
+        """Translate pygame events into state changes for the current screen.
+
+        Events are routed by type here, then by screen in the handlers below
+        (menus, settings, battle and pause), so each screen's input rules sit
+        in one small method.
+        """
         for event in events:
             if event.type == pygame.QUIT:
                 self.menu_action("quit")
             elif event.type == pygame.KEYDOWN:
-                if getattr(event, "repeat", False):
-                    continue
-                if self.state == "settings":
-                    if self.editing_binding is not None and valid_key(event.key):
-                        self.preferences.bindings[self.editing_binding] = event.key
-                        self.editing_binding = None
-                        self.save_preferences()
-                    elif self.editing_binding is None and event.key == pygame.K_ESCAPE:
-                        self.close_settings()
-                    continue
-                if self.state == "main_menu" and event.key == pygame.K_RETURN:
-                    self.menu_action("level_select")
-                elif self.state == "level_select" and event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
-                    self.menu_action(f"level_{event.key - pygame.K_1 + 1}")
-                elif self.state == "level_select" and event.key == pygame.K_RETURN:
-                    self.menu_action(f"level_{self.level}")
-                elif self.state == "playing":
-                    fresh = event.key not in self.input.keys
-                    self.input.keys.add(event.key)
-                    if fresh:
-                        for action in ("missile", "arc", "support"):
-                            if event.key == self.preferences.bindings[action]:
-                                self.commands.append(action)
-                        if event.key == self.preferences.bindings["pause"]:
-                            self.activate_commands()
-                            self.pause()
-                elif self.state == "paused" and event.key == self.preferences.bindings["pause"]:
-                    self.resume()
-                elif self.state == "level_select" and event.key == pygame.K_ESCAPE:
-                    self.to_menu()
-                elif self.state in ("defeat", "victory") and event.key == pygame.K_r:
-                    self.restart()
-                elif self.state == "tutorial_retry" and event.key == pygame.K_r:
-                    self.menu_action("tutorial_retry")
+                if not getattr(event, "repeat", False):
+                    self._on_key_down(event.key)
             elif event.type == pygame.KEYUP:
                 self.input.keys.discard(event.key)
             elif event.type == pygame.MOUSEMOTION:
-                self.input.aim.update(event.pos)
-                self.hover.update(event.pos)
-                if self.state == "settings" and self.dragging_slider:
-                    self.set_slider(self.dragging_slider, event.pos[0])
+                self._on_mouse_motion(event.pos)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                if self.state == "playing":
-                    button = next((action for action, _, rect in self.buttons() if rect.collidepoint(event.pos)), None)
-                    if button:
-                        self.menu_action(button)
-                    elif not self.tutorial or not self.tutorial.transitioning:
-                        self.input.fire = True
-                        self.input.aim.update(event.pos)
-                else:
-                    if self.state == "settings":
-                        self.editing_binding = None
-                        for action, _, _, rect in self.control_rows():
-                            if action in DEFAULT_BINDINGS and rect.collidepoint(event.pos):
-                                self.editing_binding = action
-                                break
-                        if self.editing_binding is not None:
-                            continue
-                        for attribute, rect in self.sliders():
-                            if rect.inflate(24, 24).collidepoint(event.pos):
-                                self.dragging_slider = attribute
-                                self.set_slider(attribute, event.pos[0])
-                                break
-                        if self.dragging_slider:
-                            continue
-                    for action, _, rect in self.buttons():
-                        if rect.collidepoint(event.pos):
-                            self.menu_action(action)
-                            break
+                self._on_mouse_down(event.pos)
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-                self.input.fire = False
-                if self.dragging_slider:
-                    self.set_slider(self.dragging_slider, event.pos[0])
-                    self.dragging_slider = None
-                    self.save_preferences()
+                self._on_mouse_up(event.pos)
             elif event.type == pygame.WINDOWFOCUSLOST:
-                if self.state == "playing":
-                    self.pause()
-                if self.dragging_slider:
-                    self.dragging_slider = None
-                    self.save_preferences()
-                self.editing_binding = None
-                self.input.clear()
+                self._on_focus_lost()
+
+    def _on_key_down(self, key):
+        """Send a fresh key press to the current screen's handler."""
+        if self.state == "settings":
+            self._settings_key(key)
+        elif self.state == "playing":
+            self._battle_key(key)
+        elif self.state == "paused":
+            if key == self.preferences.bindings["pause"]:
+                self.resume()
+        else:
+            self._menu_key(key)
+
+    def _settings_key(self, key):
+        """Bind the pressed key while rebinding; otherwise Escape leaves settings."""
+        if self.editing_binding is not None and valid_key(key):
+            self.preferences.bindings[self.editing_binding] = key
+            self.editing_binding = None
+            self.save_preferences()
+        elif self.editing_binding is None and key == pygame.K_ESCAPE:
+            self.close_settings()
+
+    def _battle_key(self, key):
+        """Track held keys and queue Q/E/X; the pause key applies them, then pauses."""
+        fresh = key not in self.input.keys
+        self.input.keys.add(key)
+        if not fresh:
+            return
+        for action in ("missile", "arc", "support"):
+            if key == self.preferences.bindings[action]:
+                self.commands.append(action)
+        if key == self.preferences.bindings["pause"]:
+            self.activate_commands()
+            self.pause()
+
+    def _menu_key(self, key):
+        """Keyboard shortcuts on the main menu, level select and result screens."""
+        if self.state == "main_menu" and key == pygame.K_RETURN:
+            self.menu_action("level_select")
+        elif self.state == "level_select":
+            if key in (pygame.K_1, pygame.K_2, pygame.K_3):
+                self.menu_action(f"level_{key - pygame.K_1 + 1}")
+            elif key == pygame.K_RETURN:
+                self.menu_action(f"level_{self.level}")
+            elif key == pygame.K_ESCAPE:
+                self.to_menu()
+        elif key == pygame.K_r:
+            if self.state in ("defeat", "victory"):
+                self.restart()
+            elif self.state == "tutorial_retry":
+                self.menu_action("tutorial_retry")
+
+    def _on_mouse_motion(self, pos):
+        """Move the aim and hover point, and drag a volume slider if one is held."""
+        self.input.aim.update(pos)
+        self.hover.update(pos)
+        if self.state == "settings" and self.dragging_slider:
+            self.set_slider(self.dragging_slider, pos[0])
+
+    def _on_mouse_down(self, pos):
+        """Left click: fire in battle, otherwise press settings controls or buttons."""
+        if self.state == "playing":
+            self._battle_click(pos)
+        elif not (self.state == "settings" and self._settings_click(pos)):
+            self._click_button(pos)
+
+    def _battle_click(self, pos):
+        """Press an on-screen tutorial button, or start firing."""
+        button = next((action for action, _, rect in self.buttons() if rect.collidepoint(pos)), None)
+        if button:
+            self.menu_action(button)
+        elif not self.tutorial or not self.tutorial.transitioning:
+            self.input.fire = True
+            self.input.aim.update(pos)
+
+    def _settings_click(self, pos):
+        """Start rebinding a key or dragging a slider.
+
+        Returns:
+            True if the click was used by the key table or a slider.
+        """
+        self.editing_binding = None
+        for action, _, _, rect in self.control_rows():
+            if action in DEFAULT_BINDINGS and rect.collidepoint(pos):
+                self.editing_binding = action
+                break
+        if self.editing_binding is not None:
+            return True
+        for attribute, rect in self.sliders():
+            if rect.inflate(24, 24).collidepoint(pos):
+                self.dragging_slider = attribute
+                self.set_slider(attribute, pos[0])
+                break
+        return bool(self.dragging_slider)
+
+    def _click_button(self, pos):
+        """Run the action of the button under the mouse, if any."""
+        for action, _, rect in self.buttons():
+            if rect.collidepoint(pos):
+                self.menu_action(action)
+                break
+
+    def _on_mouse_up(self, pos):
+        """Stop firing and finish any slider drag."""
+        self.input.fire = False
+        if self.dragging_slider:
+            self.set_slider(self.dragging_slider, pos[0])
+            self.dragging_slider = None
+            self.save_preferences()
+
+    def _on_focus_lost(self):
+        """Pause the battle and drop all input when the window loses focus."""
+        if self.state == "playing":
+            self.pause()
+        if self.dragging_slider:
+            self.dragging_slider = None
+            self.save_preferences()
+        self.editing_binding = None
+        self.input.clear()
 
     def update(self, dt: float) -> None:
         """Advance the game by one frame.
@@ -491,32 +584,49 @@ class Game:
         # short at the next scheduled event. Win/lose is judged once at the end.
         remaining = dt
         while remaining > 1e-9:
-            step = min(remaining, 1 / 60)
-            if self.input.fire and self.input.in_battle and self.weapons.ready_at > self.time + 1e-9:
-                step = min(step, self.weapons.ready_at - self.time)
-            deadlines = [self.next_drop]
-            deadlines += self.support.deadlines()
-            if self.weapons.active != "bullet":
-                deadlines.append(self.weapons.active_until)
-            if self.phase in ("waves", "rest"):
-                deadlines += [self.next_meteor - .6, self.next_meteor]
-            if self.phase == "waves":
-                if self.wave.queue and len(self.enemies) < self.difficulty.enemy_cap:
-                    deadlines.append(self.wave.next_spawn)
-            if self.phase == "rest":
-                deadlines.append(self.phase_until)
-            if self.phase == "boss_warning":
-                deadlines.append(self.phase_until)
-            if self.boss:
-                deadlines += [self.boss.next_round, self.boss.transition_until] + self.boss.burst
-            deadlines += [enemy.next_shot for enemy in self.enemies if enemy.kind != "scout"]
-            for deadline in deadlines:
-                if deadline > self.time + 1e-9:
-                    step = min(step, deadline - self.time)
+            step = self._step_length(remaining)
             self._step(step)
             remaining -= step
             if self.tutorial and (self.tutorial.transitioning or self.state != "playing"):
                 break
+        self._judge_result()
+
+    def _deadlines(self):
+        """Game times of every upcoming scheduled event that a step must not skip."""
+        deadlines = [self.next_drop]
+        deadlines += self.support.deadlines()
+        if self.weapons.active != "bullet":
+            deadlines.append(self.weapons.active_until)
+        if self.phase in ("waves", "rest"):
+            deadlines += [self.next_meteor - .6, self.next_meteor]
+        if self.phase == "waves":
+            if self.wave.queue and len(self.enemies) < self.difficulty.enemy_cap:
+                deadlines.append(self.wave.next_spawn)
+        if self.phase == "rest":
+            deadlines.append(self.phase_until)
+        if self.phase == "boss_warning":
+            deadlines.append(self.phase_until)
+        if self.boss:
+            deadlines += [self.boss.next_round, self.boss.transition_until] + self.boss.burst
+        deadlines += [enemy.next_shot for enemy in self.enemies if enemy.kind != "scout"]
+        return deadlines
+
+    def _step_length(self, remaining):
+        """Length of the next sub-step: at most 1/60 s, ending at the next deadline.
+
+        The weapon cooldown counts as a deadline while the fire button is held,
+        so shots leave at exactly their interval.
+        """
+        step = min(remaining, 1 / 60)
+        if self.input.fire and self.input.in_battle and self.weapons.ready_at > self.time + 1e-9:
+            step = min(step, self.weapons.ready_at - self.time)
+        for deadline in self._deadlines():
+            if deadline > self.time + 1e-9:
+                step = min(step, deadline - self.time)
+        return step
+
+    def _judge_result(self):
+        """Decide defeat or victory once, after the whole frame has run."""
         if self.player.hp <= 0:
             if self.tutorial:
                 self.tutorial.update(self)
