@@ -1,4 +1,9 @@
-"""对象保存局部状态，不依赖游戏控制器或显示层。"""
+"""Game objects: player, enemies, meteors, pickups and the boss.
+
+Entities keep only their own state and movement rules. They do not import the
+Game controller or the renderer; damage, scoring and spawning are resolved in
+game.py.
+"""
 from dataclasses import dataclass, field
 import math
 
@@ -9,6 +14,16 @@ from settings import ENEMY_STATS, HEIGHT, HUD_HEIGHT, PLAYER_HP, PLAYER_RADIUS, 
 
 @dataclass
 class Player:
+    """The player's ship (the textbook's Ship class).
+
+    Attributes:
+        pos: Current center position.
+        direction: Unit vector the ship faces; bullets leave along it.
+        hp: Remaining health, 0-100.
+        radius: Collision radius, smaller than the sprite on purpose.
+        invulnerable_until: Game time until which new damage is ignored.
+        previous: Position at the start of the last step, for swept collision.
+    """
     pos: Vector2 = field(default_factory=lambda: Vector2(640, 392))
     direction: Vector2 = field(default_factory=lambda: Vector2(0, -1))
     hp: int = PLAYER_HP
@@ -17,6 +32,13 @@ class Player:
     previous: Vector2 = field(default_factory=lambda: Vector2(640, 392))
 
     def update(self, dt: float, movement: Vector2, aim: Vector2) -> None:
+        """Move by keyboard input and turn to face the mouse aim.
+
+        Args:
+            dt: Step length in seconds.
+            movement: Raw input vector; normalized so diagonals are not faster.
+            aim: Aim point in screen coordinates.
+        """
         self.previous = self.pos.copy()
         if movement.length_squared():
             self.pos += movement.normalize() * PLAYER_SPEED * dt
@@ -26,12 +48,20 @@ class Player:
             self.direction = facing.normalize()
 
     def clamp(self) -> None:
+        """Keep the ship inside the battle area below the HUD."""
         self.pos.x = max(self.radius, min(WIDTH - self.radius, self.pos.x))
         self.pos.y = max(HUD_HEIGHT + self.radius, min(HEIGHT - self.radius, self.pos.y))
 
 
 @dataclass
 class Enemy:
+    """A regular alien ship (the textbook's Alien class).
+
+    Three kinds share this class and differ by stats and movement:
+    scouts fly straight, diagonally or in a sway and leave; shooters and heavies
+    stop near the top, patrol for a while, fire at the player, then leave.
+    Tutorial training targets reuse the class with `training` set.
+    """
     id: int
     pos: Vector2
     radius: int = 16
@@ -62,22 +92,37 @@ class Enemy:
 
     @property
     def damageable(self) -> bool:
+        """True while the enemy can still take damage."""
         return self.hp > 0
 
     @property
     def on_screen(self):
+        """True when the center is inside the battle area (below the HUD)."""
         return 0 <= self.pos.x <= WIDTH and HUD_HEIGHT <= self.pos.y <= HEIGHT
 
     @property
     def gone(self):
+        """True once an enemy that entered the screen has flown off it."""
         return self.entered and not (-self.radius <= self.pos.x <= WIDTH + self.radius
                                     and self.pos.y <= HEIGHT + self.radius)
 
     def update(self, dt, now, player_pos):
+        """Advance movement for one step and report any shots fired.
+
+        Args:
+            dt: Step length in seconds.
+            now: Current game time.
+            player_pos: Player position used to aim shots.
+
+        Returns:
+            A list of unit direction vectors, one per bullet to spawn
+            (one for shooters, a three-way spread for heavies).
+        """
         self.previous = self.pos.copy()
         self.age += dt
         if self.training:
-            # 靶机仍使用真实伤害和碰撞，仅停止攻击／离场；导弹靶轻微横移。
+            # Training targets keep real damage and collision but never fire or leave;
+            # missile targets sway slightly so the homing is visible.
             if self.training_sway:
                 self.pos.x = self.origin_x + 40 * math.sin(self.age)
             return []
@@ -128,12 +173,27 @@ class Enemy:
         return shots
 
     def begin_hold(self, now):
+        """Switch from entering to holding and start the hold timer."""
         self.mode = "holding"
         self.hold_until = now + (8 if self.kind == "shooter" else 10)
         self.origin_x = self.pos.x
 
     @classmethod
     def create(cls, entity_id, kind, pos, difficulty, now, route="straight", side=0):
+        """Build an enemy of the given kind with difficulty-scaled stats.
+
+        Args:
+            entity_id: Stable unique id.
+            kind: "scout", "shooter" or "heavy".
+            pos: Spawn position.
+            difficulty: Difficulty whose multipliers are applied.
+            now: Current game time (first shot comes 0.5 s later).
+            route: Scout route name.
+            side: 0 for top entry, 1 or -1 for side entry.
+
+        Returns:
+            The new Enemy.
+        """
         hp, radius, speed, interval, bullet_speed, damage, _ = ENEMY_STATS[kind]
         enemy = cls(entity_id, Vector2(pos), radius, difficulty.hp(hp), kind)
         enemy.speed = speed * difficulty.movement
@@ -147,6 +207,7 @@ class Enemy:
 
 @dataclass
 class Meteor:
+    """A drifting, rotating rock that blocks bullets and hurts on contact."""
     id: int
     pos: Vector2
     radius: int = 22
@@ -160,9 +221,11 @@ class Meteor:
 
     @property
     def damageable(self) -> bool:
+        """True while the meteor still has hit points."""
         return self.hp > 0
 
     def update(self, dt: float) -> None:
+        """Drift and rotate for one step."""
         self.previous = self.pos.copy()
         self.pos += self.velocity * dt
         self.angle += 25 * dt
@@ -170,6 +233,7 @@ class Meteor:
 
 @dataclass
 class Pickup:
+    """A supply capsule (health, missile charge or arc charge)."""
     id: int
     pos: Vector2
     born_at: float
@@ -178,14 +242,22 @@ class Pickup:
     consumed: bool = False
 
     def update(self, dt):
+        """Fall slowly down the screen."""
         self.pos.y += 45 * dt
 
     def expired(self, now):
+        """True once collected, older than 10 seconds, or below the screen."""
         return self.consumed or now + 1e-9 >= self.born_at + 10 or self.pos.y - self.radius > HEIGHT
 
 
 @dataclass
 class Boss:
+    """The three-phase mothership.
+
+    The boss enters from the top, then patrols horizontally. Its attack pattern
+    changes when its health crosses two thirds and one third; each change starts
+    with a one-second transition in which it neither moves nor fires.
+    """
     id: int
     difficulty: object
     pos: Vector2 = field(default_factory=lambda: Vector2(640, 4))
@@ -210,25 +282,37 @@ class Boss:
 
     @property
     def damageable(self):
+        """True while alive and finished entering (it is immune while entering)."""
         return self.hp > 0 and not self.entering
 
     @property
     def on_screen(self):
+        """True when the center is inside the battle area."""
         return 0 <= self.pos.x <= WIDTH and HUD_HEIGHT <= self.pos.y <= HEIGHT
 
     def health_phase(self):
+        """Return the phase (1-3) that the current health belongs to."""
         return 1 if self.hp * 3 > self.max_hp * 2 else (3 if self.hp * 3 < self.max_hp else 2)
 
     def interval(self):
+        """Seconds between attack rounds for the current phase and difficulty."""
         return {1: 1.4, 2: 1.1, 3: .9}[self.phase] * self.difficulty.fire_interval
 
     def reset_schedule(self, now):
+        """Schedule the next attack round and clear any pending burst."""
         self.next_round = now + self.interval()
         self.burst.clear()
         self.next_fan = True
 
     def sync_phase(self, now):
-        """立即撤销旧 AI；过渡中的后续伤害不能延长截止时间。"""
+        """Start a phase transition if health has crossed a phase boundary.
+
+        The old attack schedule is cancelled at once. Damage taken during the
+        transition cannot push the transition deadline further back.
+
+        Returns:
+            True if a transition started on this call.
+        """
         if self.damageable and not self.transition_until and self.health_phase() != self.phase:
             self.transition_until = now + 1
             self.burst.clear()
@@ -237,9 +321,18 @@ class Boss:
         return False
 
     def warning(self, now):
+        """True during the 0.6 s before the next attack round (used for the telegraph)."""
         return self.damageable and not self.transition_until and now + 1e-9 >= self.next_round - .6
 
     def update(self, dt, now, player_pos):
+        """Advance the boss for one step.
+
+        Phase 1 fires a 5-way fan, phase 2 fires three aimed shots in quick
+        succession, phase 3 alternates a 7-way fan with the aimed burst.
+
+        Returns:
+            A list of unit direction vectors for bullets fired this step.
+        """
         self.previous = self.pos.copy()
         if self.hp <= 0:
             return []

@@ -1,4 +1,8 @@
-"""统一的美术语言；简单图标与效果使用可编辑的原生绘图。"""
+"""Shared art palette and procedurally drawn icons.
+
+Simple icons and effects are drawn with pygame primitives so they stay sharp
+at any size and can be edited in code.
+"""
 import math
 
 import pygame
@@ -21,7 +25,11 @@ ARC = (171, 183, 212)
 
 
 def corner_frame(surface, color, rect, length=8, width=1):
-    """角标保持目标中部可见，也可用于选中卡片。"""
+    """Draw four corner brackets around a rectangle.
+
+    Used for lock-on markers and selected cards; leaving the middle open keeps
+    the target visible.
+    """
     rect = pygame.Rect(rect)
     length = min(length, rect.width // 2, rect.height // 2)
     for x, dx in ((rect.left, 1), (rect.right - 1, -1)):
@@ -31,7 +39,15 @@ def corner_frame(surface, color, rect, length=8, width=1):
 
 
 def icon(name, size=48):
-    """固定比例描绘，与字号或生成图集的裁切位置无关。"""
+    """Draw a named icon at a fixed internal scale, then smooth-scale it down.
+
+    Args:
+        name: One of health, missile, arc, support, crosshair, lock, pulse, explosion.
+        size: Output size in pixels.
+
+    Returns:
+        A transparent pygame Surface.
+    """
     scale = 3
     side = size * scale
     image = pygame.Surface((side, side), pygame.SRCALPHA)
@@ -88,5 +104,5 @@ def icon(name, size=48):
             pygame.draw.line(image, CORAL, start, end, max(1, round(unit)))
         pygame.draw.circle(image, PAPER, center, round(4 * unit))
     else:
-        raise KeyError(f"未知绘图图标：{name}")
+        raise KeyError(f"Unknown icon: {name}")
     return pygame.transform.smoothscale(image, (size, size))

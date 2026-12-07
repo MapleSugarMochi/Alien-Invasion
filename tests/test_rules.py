@@ -1,3 +1,4 @@
+"""Core rules: swept collision, enemy bullets, contact damage, cooldowns and focus pause."""
 import unittest
 
 import pygame
@@ -10,6 +11,7 @@ from weapons import Projectile
 
 
 class RuleTests(unittest.TestCase):
+    """Core gameplay rules."""
     def scene(self):
         game = Game(level=2)
         game.enemies.clear()

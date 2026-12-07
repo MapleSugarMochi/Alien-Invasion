@@ -1,4 +1,7 @@
-"""窗口与主循环入口；导入本模块不会创建窗口。"""
+"""Program entry point: creates the window and runs the main loop.
+
+Importing this module does not open a window.
+"""
 import argparse
 import os
 
@@ -12,6 +15,7 @@ from settings import FPS, HEIGHT, WIDTH
 
 
 def run() -> None:
+    """Open the window and run the input -> update -> draw loop at 60 FPS."""
     parser = argparse.ArgumentParser(description="Alien Invasion")
     parser.parse_args()
     pygame.init()

@@ -1,8 +1,9 @@
-"""显示层特效：光晕、粒子、震屏与受击反馈。
+"""Visual effects layer: glows, particles, screen shake and hit feedback.
 
-只读取游戏状态和 game.visual_events，使用独立随机源，不改变生命、计时、
-随机抽取顺序或日志。反馈强度按事件重要性分级：
-命中 < 小型击毁 < 重型击毁 < Boss 转阶段 < Boss 击毁（整局峰值）。
+Effects read Game state and game.visual_events only, and use their own
+random generator, so they never change health, timing, the game RNG or the
+journal. Feedback strength follows importance:
+hit < small kill < heavy kill < boss phase change < boss kill (the peak).
 """
 import math
 import random
@@ -14,10 +15,10 @@ from pygame import Vector2
 from art import ARC, CORAL, HEALTH, ICE, LINE, MISSILE, MUTED, PAPER
 from settings import HEIGHT, HUD_HEIGHT, WIDTH
 
-# 震屏强度倍率；设为 0 即关闭全部震屏（减少动态效果）。
+# Screen-shake multiplier; set to 0 to turn shake off (reduced motion).
 SHAKE_SCALE = 1.0
 HIT_FLASH = .06
-# 机型 → (爆炸半径, 时长, 碎片数, 震屏像素)
+# Enemy kind -> (explosion radius, duration, shard count, shake in pixels)
 KILL_STYLE = {"scout": (40, .42, 7, 0), "shooter": (58, .5, 10, 0), "heavy": (88, .62, 16, 4)}
 EMBER = (236, 196, 150)
 HOT = (255, 238, 222)
@@ -27,22 +28,25 @@ END_DURATION = 1.8
 
 
 def ease_out(p):
+    """Cubic ease-out for p in [0, 1]: fast start, gentle stop."""
     p = max(0.0, min(1.0, p))
     return 1 - (1 - p) ** 3
 
 
 def scale(color, k):
+    """Multiply an RGB color by k, clamped to 0-255."""
     return tuple(max(0, min(255, round(c * k))) for c in color)
 
 
 class Glow:
-    """预渲染的径向光晕，以 BLEND_ADD 叠加；按半径和亮度档位缓存。"""
+    """Pre-rendered radial glows blended additively, cached by radius and brightness."""
     levels = 10
 
     def __init__(self):
         self.cache = {}
 
     def surface(self, color, radius, level):
+        """Build or fetch a glow surface for a color, radius and brightness level."""
         key = (color, radius, level)
         if key not in self.cache:
             if len(self.cache) > 600:
@@ -56,6 +60,7 @@ class Glow:
         return self.cache[key]
 
     def draw(self, target, color, pos, radius, strength):
+        """Add a glow of the given strength (0-1) centered at pos."""
         level = round(max(0.0, min(1.0, strength)) * self.levels)
         radius = max(3, int(round(radius / 3) * 3))
         if level <= 0:
@@ -65,7 +70,11 @@ class Glow:
 
 
 class Particle:
-    """解析运动（带阻尼），在任意抽帧间隔下位置都一致。"""
+    """A particle with damped motion computed in closed form.
+
+    Position depends only on age, so particles look the same whatever the
+    drawing frame rate.
+    """
     __slots__ = ("born", "life", "origin", "velocity", "drag", "drift", "kind", "color", "angle", "spin", "size")
 
     def __init__(self, born, life, origin, velocity, kind, color, drag=3.0, drift=(0, 0),
@@ -75,17 +84,20 @@ class Particle:
         self.kind, self.color, self.angle, self.spin, self.size = kind, color, angle, spin, size
 
     def position(self, age):
+        """Position after `age` seconds."""
         travel = (1 - math.exp(-self.drag * age)) / self.drag if self.drag else age
         return self.origin + self.velocity * travel + self.drift * age
 
 
 class VisualEffects:
+    """Owns all particles and effect timers and draws them."""
     def __init__(self):
         self.rng = random.Random(2026)
         self.glow = Glow()
         self.vignette = self._build_vignette()
         far = random.Random(11)
-        # 三层视差：远层暗且会闪烁，近层少而快并带拖影。
+        # Three parallax layers: far stars are dim and twinkle, near ones are few,
+        # fast and streaked.
         self.star_layers = [
             ([(far.randrange(WIDTH), far.randrange(HEIGHT), far.uniform(0, math.tau)) for _ in range(110)], 5, 1, 0),
             ([(far.randrange(WIDTH), far.randrange(HEIGHT), far.uniform(0, math.tau)) for _ in range(48)], 13, 1, 1),
@@ -94,6 +106,7 @@ class VisualEffects:
         self.reset()
 
     def reset(self):
+        """Clear all effects (used when a new session starts)."""
         self.particles = []
         self.bursts = []
         self.flash = {}
@@ -118,8 +131,9 @@ class VisualEffects:
                 small.set_at((x, y), (*CORAL, round(255 * min(1, a * 1.4))))
         return pygame.transform.smoothscale(small, (WIDTH, HEIGHT))
 
-    # ------------------------------------------------------------------ 同步
+    # ------------------------------------------------------------------ update
     def sync(self, game):
+        """Consume new visual events and update effect state to the game time."""
         now = game.time
         if self.last_time is None or now < self.last_time - 1e-6:
             self.reset()
@@ -134,7 +148,7 @@ class VisualEffects:
         self.bursts = [b for b in self.bursts if now - b["start"] < b["duration"]]
         self.shakes = [s for s in self.shakes if now - s[0] < s[1]]
         self.flash = {k: v for k, v in self.flash.items() if v > now}
-        # 血条残影：先停 0.25 秒再追上真实值，让损失量被看见。
+        # Health ghost bar: hold for 0.25 s, then catch up, so the loss is visible.
         hp = game.player.hp
         if self.hp_ghost is None or hp >= self.hp_ghost:
             self.hp_ghost = hp
@@ -243,8 +257,9 @@ class VisualEffects:
                 del self.trails[key]
                 self.smoke_at.pop(key, None)
 
-    # ------------------------------------------------------------------ 背景
+    # ------------------------------------------------------------------ background
     def draw_stars(self, surface, t):
+        """Draw three parallax star layers scrolling at different speeds."""
         for stars, speed, size, layer in self.star_layers:
             for x, y, phase in stars:
                 py = (y + t * speed) % HEIGHT
@@ -254,14 +269,15 @@ class VisualEffects:
                 elif layer == 1:
                     pygame.draw.circle(surface, (120, 146, 160), (x, int(py)), 1)
                 else:
-                    # 近层拖影逐段变亮，头部单像素，避免出现断开的“点+线”。
+                    # Near-layer streak brightens toward a single-pixel head.
                     for step, color in ((6, (34, 46, 56)), (4, (58, 76, 88)), (2, (104, 128, 142))):
                         pygame.draw.line(surface, color, (x, py - step), (x, py - step + 2))
                     if 0 <= py < HEIGHT:
                         surface.set_at((x, int(py)), (196, 216, 224))
 
-    # ------------------------------------------------------------------ 实体附属
+    # ------------------------------------------------------------------ entity attachments
     def thruster(self, surface, enemy, t):
+        """Draw an enemy engine flame that shrinks while it hovers."""
         moving = (enemy.pos - enemy.previous).length_squared() > .01
         rear = enemy.pos - Vector2(0, enemy.radius * .72)
         length = (7 + enemy.radius * .28) * (1 + .22 * math.sin(t * 38 + enemy.id * 1.7)) * (1 if moving else .55)
@@ -271,17 +287,21 @@ class VisualEffects:
         pygame.draw.aaline(surface, (243, 200, 188), rear, rear - Vector2(0, length * .55))
 
     def boss_thrusters(self, surface, boss, t):
-        # 画在舰体之下，只让引擎光从船体边缘透出。
+        # Drawn under the hull so only the glow shows around its edge.
+        """Draw engine glows behind the mothership hull."""
         for dx, dy in ((-110, -70), (0, -86), (110, -70)):
             self.glow.draw(surface, CORAL, boss.pos + Vector2(dx, dy), 34, .3 + .06 * math.sin(t * 9 + dx))
 
     def flashing(self, entity_id, t):
+        """True while an entity is in its hit-flash window."""
         return self.flash.get(entity_id, 0) > t
 
     def player_glow(self, surface, tail):
+        """Draw the player's engine glow."""
         self.glow.draw(surface, ICE, tail, 16, .45)
 
     def projectile_glow(self, surface, projectile):
+        """Draw a projectile's glow, plus the trail for missiles."""
         if projectile.source == "enemy":
             self.glow.draw(surface, CORAL, projectile.pos, 13, .6)
         elif projectile.source == "missile":
@@ -297,9 +317,11 @@ class VisualEffects:
 
     @staticmethod
     def enemy_bullet_core(surface, projectile):
+        """Draw a bright core so enemy bullets stand out."""
         pygame.draw.circle(surface, (250, 226, 218), projectile.pos, 2)
 
     def impact_glow(self, surface, pos, radius, remaining):
+        """Draw the glow and ring under a hit or blast effect."""
         duration = .18 if radius <= 12 else .35 if radius == 70 else .4
         p = 1 - remaining / duration
         if radius <= 12:
@@ -312,13 +334,19 @@ class VisualEffects:
         pygame.draw.circle(surface, scale(color, .9 * (1 - p)), pos, max(2, round(radius * (.3 + .8 * ease_out(p)))), 2)
 
     def arc_glow(self, surface, points, remaining):
+        """Draw glows on the chain-lightning endpoints."""
         k = max(0.0, min(1.0, remaining / .12))
         for point in points[1:]:
             self.glow.draw(surface, ARC, point, 22, .55 * k)
         self.glow.draw(surface, ARC, points[0], 14, .4 * k)
 
     def pickup(self, surface, pickup, t):
-        """返回本帧是否绘制补给图标（最后 3 秒闪烁提示即将消失）。"""
+        """Draw a pickup's breathing ring.
+
+        Returns:
+            Whether to draw the icon this frame; it blinks in the last 3 seconds
+            before the pickup disappears.
+        """
         color = PICKUP_COLORS.get(pickup.kind, ICE)
         breath = .5 + .5 * math.sin(t * 3.2 + pickup.id)
         self.glow.draw(surface, color, pickup.pos, 30, .22 + .16 * breath)
@@ -327,6 +355,7 @@ class VisualEffects:
         return remaining > 3 or int(t * (6 if remaining > 1.5 else 10)) % 2 == 0
 
     def meteor_warning(self, surface, x, t):
+        """Draw a pulsing dashed column where a meteor is about to fall."""
         k = .5 + .5 * math.sin(t * 16)
         color = scale(MISSILE, .25 + .4 * k)
         for y in range(HUD_HEIGHT + 6, 300, 18):
@@ -334,6 +363,7 @@ class VisualEffects:
         self.glow.draw(surface, MISSILE, (x, 122), 20, .25 + .3 * k)
 
     def boss_telegraph(self, surface, boss, player_pos, t):
+        """Draw dashed lines showing where the boss is about to fire."""
         k = max(0.0, min(1.0, (t - (boss.next_round - .6)) / .6))
         origin = boss.pos + Vector2(0, 40)
         if boss.phase == 1 or (boss.phase == 3 and boss.next_fan):
@@ -353,8 +383,9 @@ class VisualEffects:
                 distance += 18
         self.glow.draw(surface, CORAL, origin, 26, .25 + .5 * k * (.75 + .25 * math.sin(t * 40)))
 
-    # ------------------------------------------------------------------ 爆炸与粒子
+    # ------------------------------------------------------------------ explosions and particles
     def draw_bursts(self, surface, t):
+        """Draw explosions, rings, smoke, dust and muzzle flashes."""
         for burst in self.bursts:
             age = t - burst["start"]
             if age < 0:
@@ -399,6 +430,7 @@ class VisualEffects:
             pygame.draw.aaline(surface, color, pos + direction * reach * .55, pos + direction * reach)
 
     def draw_particles(self, surface, t):
+        """Draw shards, sparks, embers, smoke and rising pickup particles."""
         for particle in self.particles:
             age = t - particle.born
             if age < 0:
@@ -421,8 +453,9 @@ class VisualEffects:
             elif particle.kind == "rise":
                 pygame.draw.line(surface, scale(particle.color, k), pos, pos + Vector2(0, particle.size))
 
-    # ------------------------------------------------------------------ 屏幕级
+    # ------------------------------------------------------------------ screen
     def shake_offset(self, game):
+        """Current screen-shake offset in pixels (0, 0 when disabled)."""
         if not SHAKE_SCALE:
             return (0, 0)
         t = game.time
@@ -441,6 +474,7 @@ class VisualEffects:
         return (round(x * SHAKE_SCALE), round(y * SHAKE_SCALE))
 
     def draw_vignette(self, surface, game):
+        """Draw the red screen-edge vignette after damage or at low health."""
         age = game.time - self.hurt_at
         alpha = 0.0
         if 0 <= age < .4:
@@ -451,9 +485,16 @@ class VisualEffects:
             self.vignette.set_alpha(round(255 * alpha))
             surface.blit(self.vignette, (0, 0))
 
-    # ------------------------------------------------------------------ 结局演出
+    # ------------------------------------------------------------------ ending
     def begin_end(self, game):
-        """胜利时母舰连锁爆炸，失败时玩家爆炸；只用界面时间，不改变结算。"""
+        """Start the ending sequence on victory or defeat.
+
+        Victory plays a chain of explosions over the mothership; defeat explodes
+        the player. Uses UI time only and never changes the result.
+
+        Returns:
+            The ending state, or None outside victory and defeat.
+        """
         if game.state not in ("victory", "defeat"):
             self.end = None
             return None
@@ -471,18 +512,20 @@ class VisualEffects:
         return self.end
 
     def end_progress(self, game):
+        """Progress of the ending sequence from 0 to 1."""
         if not self.end:
             return 1.0
         return min(1.0, (game.ui_time - self.end["start"]) / END_DURATION)
 
     def boss_visible(self, game):
-        """母舰在最终爆炸前保持可见并高频闪白。"""
+        """Return (visible, flash) for the mothership before its final blast."""
         if not self.end or not self.end["big"]:
             return False, False
         elapsed = game.ui_time - self.end["start"]
         return elapsed < self.end["final"], int(elapsed * 14) % 2 == 0
 
     def draw_end(self, surface, game):
+        """Draw the ending explosions."""
         if not self.end:
             return
         elapsed = game.ui_time - self.end["start"]

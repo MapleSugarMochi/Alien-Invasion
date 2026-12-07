@@ -1,3 +1,4 @@
+"""Visual effects must stay display-only and render every ending without errors."""
 import unittest
 
 import pygame
@@ -9,6 +10,7 @@ from render import Renderer
 
 
 def run(seconds, draw):
+    """Play level 2 with auto-aim, optionally drawing every frame, and return the game."""
     game = Game(level=2, seed=3)
     renderer = Renderer() if draw else None
     surface = pygame.Surface((1280, 720))
@@ -24,12 +26,14 @@ def run(seconds, draw):
 
 
 class VisualEffectsTests(unittest.TestCase):
+    """Display-only effects and ending sequences."""
     @classmethod
     def setUpClass(cls):
         pygame.font.init()
 
     def test_rendering_effects_do_not_change_rules(self):
-        # 特效只读状态并使用独立随机源；逐帧绘制与不绘制的日志必须一致。
+        # Effects only read state and use their own RNG, so the journal must match
+        # whether or not frames are drawn.
         plain, drawn = run(20, False), run(20, True)
         self.assertEqual(plain.journal, drawn.journal)
         self.assertGreater(plain.kills, 0)

@@ -1,4 +1,7 @@
-"""精灵、HUD、菜单与反馈；draw 不改变战斗生命或计时。"""
+"""Drawing and audio feedback (the textbook's Scoreboard and Button roles).
+
+The renderer reads Game state and never changes health, timers or rules.
+"""
 import math
 import os
 from pathlib import Path
@@ -15,10 +18,14 @@ from art import (ARC, CORAL, HEALTH, ICE, INK, LINE, MISSILE, MUTED, PANEL,
 
 
 def find_cjk_font():
-    """优先用系统字体索引；索引读取失败时直接查 Windows 字体目录。
+    """Find a font that can display Chinese text.
 
-    pygame 2.6.1 遇到注册表中非字符串的字体条目会抛 TypeError，
-    此时不应让游戏无法启动。都找不到则返回 None，使用 pygame 默认字体。
+    Tries the system font index first. pygame 2.6.1 can raise TypeError while
+    reading malformed Windows registry entries; the game must still start, so
+    the Windows font folder is checked directly instead.
+
+    Returns:
+        A font file path, or None to use pygame's default font.
     """
     try:
         found = pygame.font.match_font(["microsoftyahei", "simhei", "simsun"])
@@ -39,9 +46,10 @@ def find_cjk_font():
 
 
 class Renderer:
+    """Draws menus, the battle, the HUD and overlays, and plays sounds."""
     def __init__(self) -> None:
         self.font_path = find_cjk_font()
-        # 系统字体索引可能把同家族的 Light 文件选为默认；优先使用常规字重。
+        # The font index may pick the Light file of the family; prefer Regular.
         if self.font_path and Path(self.font_path).name.lower() == "msyhl.ttc":
             regular = Path(self.font_path).with_name("msyh.ttc")
             if regular.is_file():
@@ -50,7 +58,7 @@ class Renderer:
         self.large_font = pygame.font.Font(self.font_path, 40)
         self.small_font = pygame.font.Font(self.font_path, 16)
         self.resources = Resources()
-        # 背景只缩放一次；等比覆盖逻辑画面，避免行星被拉成椭圆。
+        # Scale the background once, keeping its aspect ratio so the planet stays round.
         source = self.resources.background
         factor = max(WIDTH / source.get_width(), HEIGHT / source.get_height())
         scaled = pygame.transform.smoothscale(source,
@@ -61,20 +69,23 @@ class Renderer:
         self.menu_space.fill((165, 175, 185), special_flags=pygame.BLEND_RGB_MULT)
         self.overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         self.overlay.fill((*INK, 220))
-        # 战斗层单独绘制，震屏只移动战斗层，HUD 保持稳定。
+        # The battle is drawn on its own layer so screen shake never moves the HUD.
         self.world = pygame.Surface((WIDTH, HEIGHT))
         self.end_layer = pygame.Surface((WIDTH, HEIGHT))
         self.vfx = VisualEffects()
 
     def text(self, surface, message, pos, color=PAPER, anchor="topleft") -> None:
+        """Draw text in the regular font, positioned by the given anchor."""
         rendered = self.font.render(message, True, color)
         surface.blit(rendered, rendered.get_rect(**{anchor: pos}))
 
     def label(self, surface, message, pos, color=MUTED, anchor="topleft"):
+        """Draw text in the small font, positioned by the given anchor."""
         rendered = self.small_font.render(message, True, color)
         surface.blit(rendered, rendered.get_rect(**{anchor: pos}))
 
     def sprite(self, surface, name, pos, angle=0, flash=0):
+        """Draw a sprite centered at pos, optionally with a white hit flash (0-1)."""
         sprite = self.resources.sprite(name, angle)
         surface.blit(sprite, sprite.get_rect(center=pos))
         if flash:
@@ -83,6 +94,7 @@ class Renderer:
             surface.blit(white, white.get_rect(center=pos))
 
     def feedback(self, game):
+        """Play queued sound events and pause music while the game is paused."""
         self.resources.set_volumes(game.sfx_volume, game.music_volume)
         for sound in set(game.sound_events):
             self.resources.play(sound)
@@ -94,6 +106,7 @@ class Renderer:
                 pygame.mixer.music.unpause()
 
     def draw(self, surface, game) -> None:
+        """Draw one complete frame for the current game state."""
         tr = game.text
         menu = game.state in ("main_menu", "level_select", "settings")
         if menu:
@@ -151,13 +164,14 @@ class Renderer:
             self.draw_buttons(surface, game)
         if game.state != "playing":
             if end:
-                # 结局演出期间遮罩从半透明加深；文字与按钮始终可见、可点击。
+                # During the ending the overlay darkens gradually; text and buttons
+                # stay visible and clickable throughout.
                 self.overlay.set_alpha(round(150 + 105 * vfx.end_progress(game)))
             else:
                 self.overlay.set_alpha(255)
             surface.blit(self.overlay, (0, 0))
             if end:
-                # 爆炸叠加在遮罩之上、文字之下，保持亮度。
+                # Draw the explosions above the overlay but below the text so they stay bright.
                 offset = vfx.shake_offset(game)
                 layer = self.end_layer
                 layer.fill((0, 0, 0))
@@ -181,7 +195,11 @@ class Renderer:
             self.draw_buttons(surface, game)
 
     def draw_world(self, surface, game):
-        """战斗层：背景、实体、弹丸与特效；随震屏整体偏移。"""
+        """Draw the battle layer: background, entities, projectiles and effects.
+
+        This layer is drawn to its own surface so screen shake can move it while
+        the HUD stays still.
+        """
         vfx, t = self.vfx, game.time
         surface.blit(self.space, (0, 0))
         vfx.draw_stars(surface, t)
@@ -191,7 +209,8 @@ class Renderer:
         boss = game.boss
         if boss and boss.hp > 0:
             vfx.boss_thrusters(surface, boss, t)
-            # 母舰持续受击，闪白减弱，避免整场高频闪烁；转阶段时更明显。
+            # The boss is hit constantly, so its flash is weaker to avoid flicker;
+            # it flashes harder during a phase transition.
             flash = .45 if boss.transition_until and int(t * 10) % 2 == 0 else .22 if vfx.flashing(boss.id, t) else 0
             self.sprite(surface, "boss", boss.pos, 180, flash)
             if boss.warning(t):
@@ -211,7 +230,7 @@ class Renderer:
             vfx.impact_glow(surface, pos, radius, max(0, until - t))
             self.draw_impact(surface, pos, radius, max(0, until - t))
         for until, points in game.arc_effects:
-            # 时间与端点决定折线，不使用游戏随机源，也不改变真实链路。
+            # The zigzag depends only on the endpoints, not on the game RNG.
             bolts = [Vector2(points[0])]
             for index, (start, end) in enumerate(zip(points, points[1:])):
                 start, end = Vector2(start), Vector2(end)
@@ -260,10 +279,11 @@ class Renderer:
             pygame.draw.line(surface, ICE, tail, tip, 3)
             pygame.draw.aaline(surface, PAPER, tail, tip)
             self.sprite(surface, "player", game.player.pos, Vector2(0, -1).angle_to(game.player.direction) * -1)
-            # 核心亮环对应真实碰撞半径，宽翼与尾焰不扩大碰撞。
+            # The thin ring shows the real collision radius; wings and flame do not count.
             pygame.draw.circle(surface, (91, 126, 139), game.player.pos, game.player.radius, 1)
 
     def draw_hud(self, surface, game):
+        """Draw health, score, weapon status, Q/E charges and support energy."""
         tr = game.text
         pygame.draw.rect(surface, INK, (0, 0, WIDTH, HUD_HEIGHT))
         pygame.draw.line(surface, (26, 36, 45), (24, 63), (WIDTH - 24, 63))
@@ -302,10 +322,11 @@ class Renderer:
 
     @staticmethod
     def draw_projectile(surface, projectile):
+        """Draw a projectile as a short streak whose width matches its hit radius."""
         color = CORAL if projectile.source == "enemy" else MISSILE if projectile.source == "missile" else ICE
         direction = projectile.velocity.normalize() if projectile.velocity.length_squared() else Vector2(0, -1)
         tail = projectile.pos - direction * (12 if projectile.source == "missile" else 7)
-        # 暗外缘表达实际弹丸宽度；明亮核心短而清晰，避免整条弹道泛光。
+        # A dark outer stroke shows the real width; a short bright core keeps it crisp.
         edge = tuple(round(value * .45) for value in color)
         pygame.draw.line(surface, edge, tail, projectile.pos, projectile.radius * 2)
         pygame.draw.line(surface, color, tail, projectile.pos, max(2, projectile.radius))
@@ -313,6 +334,7 @@ class Renderer:
 
     @staticmethod
     def draw_impact(surface, pos, radius, remaining):
+        """Draw an expanding hit spark or blast ring."""
         duration = .18 if radius <= 12 else .35 if radius == 70 else .4
         progress = max(0, min(1, 1 - remaining / duration))
         reach = max(4, round(radius * (.22 + .65 * progress)))
@@ -328,6 +350,7 @@ class Renderer:
             pygame.draw.circle(surface, PAPER, pos, max(1, round(3 * fade)))
 
     def draw_buttons(self, surface, game):
+        """Draw the current screen's buttons and level cards."""
         for action, label, rect in game.buttons():
             active = (game.state == "level_select" and action == game.selected_difficulty or
                       action == "language_" + game.language or rect.collidepoint(game.hover))
@@ -360,7 +383,13 @@ class Renderer:
             surface.blit(text, text.get_rect(center=rect.center))
 
     def wrapped_text(self, surface, message, rect, color=PAPER):
-        """按字宽换行，兼容中文与较长的自定义键位名；所有行仍走统一 text 接口。"""
+        """Draw text wrapped to a rectangle's width.
+
+        Wraps by measured width so Chinese text and long key names fit.
+
+        Returns:
+            The height used in pixels.
+        """
         lines, current = [], ""
         for word in message.split(" "):
             candidate = current + (" " if current else "") + word
@@ -383,6 +412,7 @@ class Renderer:
         return len(lines) * 26
 
     def draw_tutorial(self, surface, game):
+        """Draw the tutorial panel, guide markers and hints."""
         tutorial, tr = game.tutorial, game.text
         panel = pygame.Rect(24, 118, 970, 120)
         pygame.draw.rect(surface, PANEL, panel, border_radius=4)
@@ -411,7 +441,7 @@ class Renderer:
             if game.time - tutorial.progress_at >= 30:
                 pygame.draw.circle(surface, LINE, game.player.pos, 300, 1)
         if game.time - tutorial.progress_at >= 30:
-            # 停留较久时给出屏幕内方向辅助；不替玩家移动或判定通过。
+            # After a long pause, point toward the goal; never move the player or pass the step.
             destination = game.pickups[0].pos if game.pickups else None
             if destination is None and tutorial.step in (2, 5, 6, 7):
                 destination = (Vector2(640, 500) if tutorial.step == 6 else
@@ -440,6 +470,7 @@ class Renderer:
         self.text(surface, tr("tutorial_pause_hint", binding=game.binding_name("pause")), (24, 686))
 
     def draw_controls(self, surface, game):
+        """Draw the key-binding table on the settings screen."""
         pygame.draw.rect(surface, PANEL_ACTIVE, (80, 132, 550, 38))
         self.text(surface, game.text("action_header"), (98, 138), PAPER)
         self.text(surface, game.text("key_header"), (505, 138), PAPER, anchor="midtop")
@@ -452,7 +483,7 @@ class Renderer:
             pygame.draw.rect(surface, ICE if selected else LINE, rect, 1)
             pygame.draw.rect(surface, LINE, (80, rect.y, 300, rect.height), 1)
             if action in conflicts:
-                # 四秒一轮，红色覆盖仅 7–13% 不透明度，避免刺眼闪烁。
+                # A slow 4 s pulse at 7-13% opacity marks the conflict without harsh flashing.
                 alpha = round(18 + 14 * (1 - math.cos(math.tau * game.ui_time / 4)) / 2)
                 tint = pygame.Surface(rect.size, pygame.SRCALPHA)
                 tint.fill((235, 74, 88, alpha))
@@ -463,6 +494,7 @@ class Renderer:
         self.text(surface, game.text("edit_hint"), (80, 570))
 
     def draw_settings(self, surface, game):
+        """Draw language and volume settings and status messages."""
         pygame.draw.rect(surface, PANEL, (670, 132, 550, 420), border_radius=4)
         pygame.draw.rect(surface, LINE, (670, 132, 550, 420), 1, border_radius=4)
         self.text(surface, game.text("language"), (720, 160), PAPER)

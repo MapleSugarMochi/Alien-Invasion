@@ -1,4 +1,4 @@
-"""Windows 真实窗口：公开输入完成双语／改键教程和可恢复的错误路线。"""
+"""Real Windows window: finish the bilingual / rebound tutorial through public input, including recoverable failure routes."""
 import argparse
 from collections import Counter
 import json
@@ -19,12 +19,23 @@ from tools.tutorial_pilot import controls, tap, tutorial_pilot
 
 
 def button(game, action):
+    """Click the center of the named button with real mouse events."""
     rect = next(rect for name, _, rect in game.buttons() if name == action)
     game.handle_events([pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center),
                         pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=rect.center)])
 
 
 def run(surface, renderer, output, language, remap=False, faults=False):
+    """Play the whole tutorial through public input and save evidence.
+
+    Args:
+        surface: Window surface to draw on.
+        renderer: Renderer used for screenshots.
+        output: Folder for screenshots and the run log.
+        language: Display language to test.
+        remap: Use arrow keys instead of the default bindings.
+        faults: Deliberately fail some steps to test retries.
+    """
     preferences = Preferences(language=language)
     if remap:
         preferences.bindings.update(move_up=pygame.K_UP, move_down=pygame.K_DOWN,
@@ -124,7 +135,8 @@ def run(surface, renderer, output, language, remap=False, faults=False):
     assert game.state == "tutorial_complete", (tag, game.state, game.tutorial.step, game.time)
     assert game.tutorial.completed == list(range(1, 9))
     spawns = [e for e in game.journal if e["event"] == "enemy_spawn"]
-    # 错误路线保留失败尝试的日志；成功最后一段从其重试检查点开始计算。
+    # The failure route keeps the log of failed attempts; the successful final part
+    # is measured from its retry checkpoint.
     last_combat = max(i for i, e in enumerate(game.journal) if e["event"] == "tutorial_step_start" and e["step"] == 8)
     final_spawns = [e for e in game.journal[last_combat:] if e["event"] == "enemy_spawn"]
     assert Counter(e["kind"] for e in final_spawns) == {"scout": 9, "shooter": 2, "heavy": 1}
@@ -151,6 +163,7 @@ def run(surface, renderer, output, language, remap=False, faults=False):
 
 
 def main():
+    """Run the tutorial check in English, in Chinese with remapped keys, and with faults."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "docs/evidence/tutorial/window")
     args = parser.parse_args()
@@ -158,19 +171,19 @@ def main():
     pygame.init()
     try:
         surface = pygame.display.set_mode((WIDTH, HEIGHT))
-        assert pygame.display.get_driver() == "windows", "需要实际 Windows SDL 窗口"
+        assert pygame.display.get_driver() == "windows", "A real Windows SDL window is required"
         pygame.display.set_caption("Alien Invasion - tutorial check")
         renderer = Renderer()
         original_text, original_wrap = renderer.text, renderer.wrapped_text
 
         def checked_text(surface, message, pos, color=(205, 222, 237), anchor="topleft"):
             rect = renderer.font.render(message, True, color).get_rect(**{anchor: pos})
-            assert surface.get_rect().contains(rect), f"文字越界：{message}"
+            assert surface.get_rect().contains(rect), f"Text out of bounds: {message}"
             original_text(surface, message, pos, color, anchor)
 
         def checked_wrap(surface, message, rect, color=(205, 222, 237)):
             height = original_wrap(surface, message, rect, color)
-            assert height <= rect.height, f"教学文字被截断：{message}"
+            assert height <= rect.height, f"Tutorial text is cut off: {message}"
             return height
 
         renderer.text, renderer.wrapped_text = checked_text, checked_wrap

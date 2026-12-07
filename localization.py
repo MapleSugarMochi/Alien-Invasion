@@ -1,4 +1,7 @@
-"""界面文本集中管理；语言只影响显示，不改变规则或难度 ID。"""
+"""All on-screen text in English and Simplified Chinese.
+
+Language only changes what is displayed; it never affects rules or ids.
+"""
 
 DEFAULT_LANGUAGE = "en"
 
@@ -285,4 +288,5 @@ TEXT = {
 
 
 def translate(language, key, **values):
+    """Look up a text key for a language and fill in {placeholders}."""
     return TEXT[language][key].format(**values)

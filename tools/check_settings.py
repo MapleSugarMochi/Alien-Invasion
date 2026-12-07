@@ -1,4 +1,4 @@
-"""真实窗口验证设置、改键、共享键、柔和闪烁、拖动、重置与磁盘重载。"""
+"""Real window check of settings, rebinding, shared keys, soft conflict pulse, dragging, reset and reload from disk."""
 import argparse
 import json
 import os
@@ -18,13 +18,14 @@ from settings import HEIGHT, WIDTH
 
 
 def main():
+    """Drive the settings screen with real events and check that changes persist on disk."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "docs/evidence/settings")
     args = parser.parse_args()
     pygame.init()
     try:
         surface = pygame.display.set_mode((WIDTH, HEIGHT))
-        assert pygame.display.get_driver() == "windows", "本检查需要 Windows 真实窗口"
+        assert pygame.display.get_driver() == "windows", "This check needs a real Windows window"
         pygame.display.set_caption("Alien Invasion - settings check")
         renderer = Renderer()
         output = args.output
@@ -35,7 +36,7 @@ def main():
         def checked_text(surface, message, pos, color=(205, 222, 237), anchor="topleft"):
             nonlocal text_count
             rect = renderer.font.render(message, True, color).get_rect(**{anchor: pos})
-            assert surface.get_rect().contains(rect), f"文字溢出：{message} {rect}"
+            assert surface.get_rect().contains(rect), f"Text overflows: {message} {rect}"
             text_count += 1
             original_text(surface, message, pos, color, anchor)
 
@@ -99,7 +100,7 @@ def main():
             assert game.sfx_volume == .25
             capture(game, "volume-quarter")
             before = (game.language, game.sfx_volume, game.music_volume, game.preferences.bindings.copy())
-            click(game, (492, 649))  # 已删除的恢复全部按钮原点击区域。
+            click(game, (492, 649))  # Former click area of the removed reset-all button.
             assert (game.language, game.sfx_volume, game.music_volume, game.preferences.bindings) == before
             button(game, "settings_back")
             game = Game(menu=True, preferences=Preferences.load(path))

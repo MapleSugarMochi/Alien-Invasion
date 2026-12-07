@@ -1,4 +1,4 @@
-"""真实 SDL 窗口检查双语显示、设置页语言选择；保存截图并检查文字边界。"""
+"""Real SDL window check of both languages and the settings language choice; saves screenshots and checks text bounds."""
 import argparse
 import json
 import os
@@ -18,13 +18,14 @@ from settings import HEIGHT, WIDTH
 
 
 def main():
+    """Render every screen in both languages and assert that text fits its bounds."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "docs/evidence/settings/language")
     args = parser.parse_args()
     pygame.init()
     try:
         surface = pygame.display.set_mode((WIDTH, HEIGHT))
-        assert pygame.display.get_driver() != "dummy", "需要真实 SDL 窗口"
+        assert pygame.display.get_driver() != "dummy", "A real SDL window is required"
         pygame.display.set_caption("Alien Invasion - language check")
         renderer = Renderer()
         output = args.output
@@ -35,15 +36,15 @@ def main():
 
         def checked_text(surface, message, pos, color=(205, 222, 237), anchor="topleft"):
             rect = renderer.font.render(message, True, color).get_rect(**{anchor: pos})
-            assert bounds.contains(rect), f"文字超出窗口：{message} {rect}"
+            assert bounds.contains(rect), f"Text outside the window: {message} {rect}"
             checked_texts.append(message)
             draw_text(surface, message, pos, color, anchor)
 
         renderer.text = checked_text
-        # Windows 系统中文字体需实际包含字形，不能以无异常代替字体显示验收。
+        # The Windows Chinese font must really contain the glyphs; no exception is not proof enough.
         chinese = sorted({char for text in TEXT["zh-CN"].values() for char in text
                           if "\u4e00" <= char <= "\u9fff"})
-        assert all(metric is not None for metric in renderer.font.metrics("".join(chinese))), "中文字体缺少字形"
+        assert all(metric is not None for metric in renderer.font.metrics("".join(chinese))), "Chinese font is missing glyphs"
         game = Game(menu=True, level=2)
         assert game.language == "en"
         for language in TEXT:
@@ -58,7 +59,7 @@ def main():
                 renderer.draw(surface, game)
                 for _, label, rect in game.buttons():
                     text_rect = renderer.font.render(label, True, (255, 255, 255)).get_rect(center=rect.center)
-                    assert rect.inflate(-16, -4).contains(text_rect), f"按钮文字溢出：{label}"
+                    assert rect.inflate(-16, -4).contains(text_rect), f"Button text overflows: {label}"
                 pygame.display.flip()
                 pygame.image.save(surface, output / f"{language}-{state}.png")
                 pygame.event.pump()
@@ -86,7 +87,7 @@ def main():
         game.handle_events([pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F1),
                             pygame.event.Event(pygame.KEYDOWN, key=pygame.K_d),
                             pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(640, 180))])
-        assert game.language == "zh-CN"  # F1 不再切换语言。
+        assert game.language == "zh-CN"  # F1 no longer switches language.
         start = game.player.pos.copy()
         game.update(.1)
         assert game.player.pos.x > start.x and game.projectiles

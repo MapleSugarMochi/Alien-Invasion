@@ -1,4 +1,8 @@
-"""普通波次队列：入场对象占名额，满额不累计补发。"""
+"""Regular wave queue and spawn positions.
+
+Enemies on screen (including ones still entering) use up the on-screen cap.
+When the cap is full the queue waits; spawns are never dropped or bunched.
+"""
 from collections import deque
 
 from entities import Enemy
@@ -6,6 +10,7 @@ from settings import WAVES
 
 
 class WaveController:
+    """Spawns one wave's enemies in order at a fixed interval."""
     def __init__(self, number, now, waves=WAVES):
         self.number = number
         remaining = list(waves[number - 1][:3])
@@ -20,6 +25,17 @@ class WaveController:
         self.spawned = 0
 
     def update(self, now, active_count, difficulty, next_id):
+        """Return the next enemy if the interval has passed and the cap allows.
+
+        Args:
+            now: Current game time.
+            active_count: Regular enemies currently on screen.
+            difficulty: Difficulty providing the on-screen cap.
+            next_id: Id to give the new enemy.
+
+        Returns:
+            A new Enemy, or None.
+        """
         if not self.queue or now + 1e-9 < self.next_spawn or active_count >= difficulty.enemy_cap:
             return None
         kind = self.queue.popleft()
@@ -30,6 +46,11 @@ class WaveController:
 
 
 def wave_spawn(entity_id, kind, wave, index, difficulty, now):
+    """Create one enemy with the entry lane and route for its wave.
+
+    Lanes and routes are hand-designed per wave (pairs, triples, reversed
+    order, side entries) so each wave has a recognisable formation.
+    """
     lanes = (160, 352, 544, 736, 928, 1120)
     if wave == 1:
         lanes = (480, 800)

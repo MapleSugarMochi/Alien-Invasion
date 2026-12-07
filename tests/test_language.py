@@ -1,3 +1,4 @@
+"""Bilingual text tables and language switching."""
 import string
 import unittest
 
@@ -8,6 +9,7 @@ from localization import TEXT
 
 
 class LanguageTests(unittest.TestCase):
+    """Every text key exists in both languages and formats correctly."""
     def test_default_english_and_catalog_formats_match(self):
         game = Game(menu=True, level=2)
         self.assertEqual(game.language, "en")

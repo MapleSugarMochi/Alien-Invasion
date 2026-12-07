@@ -1,3 +1,4 @@
+"""Battle energy and the five-round fire support."""
 import unittest
 from pygame import Vector2
 
@@ -10,6 +11,7 @@ from weapons import SupportRound
 
 
 class SupportTests(unittest.TestCase):
+    """Fire support and energy rules."""
     def test_support_render_at_fractional_launch_boundary(self):
         pygame.font.init()
         game = Game(level=2)

@@ -1,4 +1,4 @@
-"""真实 SDL 窗口验证三关卡入口、双语排版、输入、重开与返回。"""
+"""Real SDL window check of the three level entries, bilingual layout, input, restart and return."""
 import json
 import argparse
 import os
@@ -16,10 +16,11 @@ from settings import HEIGHT, LEVELS, WIDTH
 
 
 def main():
+    """Enter each level by mouse and keyboard, then check restart and return flows."""
     pygame.init()
     try:
         surface = pygame.display.set_mode((WIDTH, HEIGHT))
-        assert pygame.display.get_driver() == "windows", "需要 Windows 真实 SDL 窗口"
+        assert pygame.display.get_driver() == "windows", "A real Windows SDL window is required"
         pygame.display.set_caption("Alien Invasion - levels check")
         renderer = Renderer()
         parser = argparse.ArgumentParser()
@@ -31,11 +32,11 @@ def main():
 
         def checked_text(surface, message, pos, color=(205, 222, 237), anchor="topleft"):
             rect = renderer.font.render(message, True, color).get_rect(**{anchor: pos})
-            assert surface.get_rect().contains(rect), f"文字溢出：{message}"
+            assert surface.get_rect().contains(rect), f"Text overflows: {message}"
             original_text(surface, message, pos, color, anchor)
 
         def settings_controls(surface, game):
-            assert game.state == "settings", "关卡页不应显示键位表"
+            assert game.state == "settings", "The level page must not show the key table"
             original_controls(surface, game)
 
         renderer.text = checked_text

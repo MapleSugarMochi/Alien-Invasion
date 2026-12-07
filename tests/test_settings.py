@@ -1,3 +1,4 @@
+"""Settings screen, key rebinding, volumes and saved preferences."""
 import json
 from pathlib import Path
 import tempfile
@@ -11,14 +12,17 @@ from preferences import DEFAULT_BINDINGS, Preferences
 
 
 def click(game, position):
+    """Send a left mouse press at a screen position."""
     game.handle_events([pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=position)])
 
 
 def press(game, key, **attributes):
+    """Send a key press event."""
     game.handle_events([pygame.event.Event(pygame.KEYDOWN, key=key, **attributes)])
 
 
 class SettingsTests(unittest.TestCase):
+    """Settings screen behaviour."""
     def settings_game(self):
         game = Game(menu=True, level=2)
         game.menu_action("settings")
@@ -167,6 +171,7 @@ class SettingsTests(unittest.TestCase):
 
 
 class PreferenceTests(unittest.TestCase):
+    """Loading and saving preferences safely."""
     def test_saved_preferences_reload_with_conflicts_and_without_difficulty(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "preferences.json"

@@ -1,4 +1,4 @@
-"""相同第四波的实际输入运行画面，不跳波或改写对象。"""
+"""Screenshots of the same fourth wave under real input on each difficulty; no wave skipping or object edits."""
 import os
 from pathlib import Path
 import sys
@@ -14,6 +14,7 @@ from play_check import pilot
 
 
 def main():
+    """Play to wave four on each difficulty and save comparable screenshots."""
     pygame.init()
     try:
         surface = pygame.display.set_mode((1280, 720))

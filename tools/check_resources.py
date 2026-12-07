@@ -1,4 +1,4 @@
-"""真实显示和音频加载检查；核对独立精灵透明度、边界和 PCM 峰值。"""
+"""Real display and audio loading check: sprite transparency, bounds and PCM peaks."""
 import argparse
 from array import array
 import os
@@ -17,6 +17,7 @@ from settings import WIDTH, HEIGHT
 
 
 def main():
+    """Load every sprite and sound, check transparency, bounds and peaks, and save a contact sheet."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "docs/evidence")
     args = parser.parse_args()
@@ -42,7 +43,7 @@ def main():
         surface.blit(renderer.space, (0, 0))
         renderer.text(surface, "ALIEN INVASION / RESOURCES", (24, 24))
         for index, name in enumerate(renderer.resources.images):
-            # 宽母舰单独占一行；不会与其他精灵展示相互遮挡。
+            # The wide mothership gets its own row so it does not overlap other sprites.
             if name == "boss":
                 pos = Vector2(640, 365)
             else:

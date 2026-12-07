@@ -1,3 +1,4 @@
+"""Menus and difficulty selection."""
 import unittest
 
 import pygame
@@ -8,6 +9,7 @@ from game import Game
 
 
 class MenuDifficultyTests(unittest.TestCase):
+    """Menu navigation and difficulty effects."""
     def test_menu_buttons_restart_and_change_difficulty(self):
         game = Game(menu=True, level=2)
         game.menu_action("level_select")

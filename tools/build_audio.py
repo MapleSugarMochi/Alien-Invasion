@@ -1,4 +1,4 @@
-"""可重复的原创合成音效制作；运行游戏不依赖此工具。"""
+"""Reproducible synthesis of the original sound effects; the game does not need this tool to run."""
 from array import array
 import math
 from pathlib import Path
@@ -13,6 +13,7 @@ SPECS = {"bullet": (.05, 1100), "missile": (.18, 180), "explosion": (.35, 70),
 
 
 def main():
+    """Synthesize every sound effect and write the WAV files into assets/audio/sfx."""
     OUTPUT.mkdir(parents=True, exist_ok=True)
     rng = random.Random(701)
     for name, (duration, frequency) in SPECS.items():

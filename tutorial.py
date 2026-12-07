@@ -1,4 +1,8 @@
-"""关卡 1 教学脚本；成功条件来自真实操作结果，不代填充能或战斗能量。"""
+"""Level 1 tutorial: eight scripted steps that teach every control.
+
+Each step is passed only by real play results (real kills, pickups and
+activations); the script never fills charges or energy for the player.
+"""
 from pygame import Vector2
 
 from entities import Enemy, Meteor, Pickup
@@ -9,6 +13,11 @@ from weapons import WeaponController
 
 
 class TutorialController:
+    """Runs the eight tutorial steps, their checkpoints and retries.
+
+    Steps: 1 movement, 2 aim and fire, 3 dodge meteors, 4 health pickup,
+    5 homing missile, 6 chain arc, 7 fire support, 8 two waves of real combat.
+    """
     def __init__(self, game):
         self.step = 1
         self.completed = []
@@ -19,9 +28,11 @@ class TutorialController:
 
     @property
     def transitioning(self):
+        """True during the short pause between steps."""
         return bool(self.transition_until)
 
     def clear_scene(self, game):
+        """Remove all enemies, projectiles and effects from the previous step."""
         game.clear_battle_resources()
         game.enemies.clear()
         game.meteors.clear()
@@ -33,6 +44,12 @@ class TutorialController:
         game.boss = None
 
     def enter(self, game, retry=False):
+        """Set up the current step from a clean state.
+
+        Args:
+            game: The Game being taught.
+            retry: True when restarting the same step from its checkpoint.
+        """
         self.clear_scene(game)
         game.weapons = WeaponController()
         game.player.pos.update(TUTORIAL_ARC_POS if self.step == 6 else TUTORIAL_PLAYER_POS)
@@ -73,7 +90,9 @@ class TutorialController:
         game.record("tutorial_step_start", step=self.step, retry=retry, hp=game.player.hp)
 
     def retry(self, game, reason):
-        # 重试恢复本步检查点；陨石已完成的子任务保留，统计不会被重复刷取。
+        # Restore this step's checkpoint. Meteor dodges already done are kept, and
+        # score cannot be farmed by retrying.
+        """Restart the current step and show why it failed."""
         saved = self.progress if self.step == 3 else 0
         self.retries += 1
         game.record("tutorial_retry", step=self.step, reason=reason, count=self.retries)
@@ -84,6 +103,7 @@ class TutorialController:
         self.pending_step = self.step
 
     def complete(self, game):
+        """Mark the current step done and start the transition to the next."""
         if self.transitioning or self.step in self.completed:
             return
         self.completed.append(self.step)
@@ -95,6 +115,7 @@ class TutorialController:
         game.commands.clear()
 
     def advance_transition(self, game):
+        """Enter the next step, or finish the tutorial, once the transition ends."""
         if game.ui_time + 1e-9 < self.transition_until:
             return
         self.transition_until = 0
@@ -108,15 +129,18 @@ class TutorialController:
             self.enter(game)
 
     def objective(self, game, name):
+        """Log progress on the current step and reset the help timer."""
         self.progress_at = game.time
         game.record("tutorial_objective", step=self.step, objective=name, progress=self.progress)
 
     def continue_intro(self, game):
+        """Finish step 1 when the player clicks Continue."""
         if self.step == 1 and not self.transitioning:
             self.objective(game, "movement_instructions_read")
             self.complete(game)
 
     def spawn_target(self, game, kind, pos, sway=False):
+        """Spawn a training target that never fires or leaves."""
         enemy = Enemy.create(game.next_id(), kind, pos, game.difficulty, game.time)
         enemy.training = enemy.entered = True
         enemy.training_sway = sway
@@ -126,6 +150,7 @@ class TutorialController:
         return enemy
 
     def fill_targets(self, game, kind, positions, sway=False):
+        """Top up training targets at the given positions."""
         alive = [e for e in game.enemies if e.hp > 0]
         occupied = {round(e.origin_x) for e in alive}
         for pos in positions:
@@ -135,6 +160,7 @@ class TutorialController:
                 alive.append(self.spawn_target(game, kind, pos, sway))
 
     def supply(self, game, kind):
+        """Place a pickup of the given kind near the player if none is present."""
         if game.pickups:
             return
         x = game.player.pos.x + (140 if game.player.pos.x < WIDTH - 200 else -140)
@@ -144,12 +170,14 @@ class TutorialController:
         game.record("tutorial_supply", step=self.step, kind=kind, id=pickup.id)
 
     def on_pickup(self, game, pickup):
+        """Count a pickup of the kind this step asks for."""
         expected = {4: "health", 5: "missile", 6: "arc"}.get(self.step)
         if expected == pickup.kind:
             self.progress += 1
             self.objective(game, "pickup_" + pickup.kind)
 
     def on_kill(self, game, target, source):
+        """Count kills that match this step's goal (weapon and target)."""
         if not target.training:
             return
         if self.step == 2 and source == "bullet":
@@ -167,16 +195,19 @@ class TutorialController:
                 self.objective(game, "support_hit")
 
     def on_activation(self, game, kind):
+        """Note that the step's special weapon was activated."""
         if (self.step, kind) in ((5, "missile"), (6, "arc")):
             self.skill_attempted = True
             self.objective(game, "activate_" + kind)
 
     def on_arc(self, game, targets):
+        """Count an arc shot that chained across three different targets."""
         if self.step == 6 and len({t.id for t in targets}) == 3:
             self.skill_success = True
             self.objective(game, "arc_three_targets")
 
     def update_meteor(self, game):
+        """Step 3: warn, drop a meteor, and check that the player dodged it."""
         if self.meteor:
             self.dodge_shift = max(self.dodge_shift, abs(game.player.pos.x - self.dodge_origin))
             if self.meteor_contact:
@@ -209,7 +240,8 @@ class TutorialController:
             game.record("meteor_warning")
 
     def update_combat(self, game):
-        # 只在首次遇到相应情境时提示，不弹窗也不暂停实战。
+        # Show each hint once, the first time its situation appears; never pause combat.
+        """Step 8: run two real waves with first-time hints."""
         hints = (("low_hp", game.player.hp <= 50, "tutorial_combat_health_hint"),
                  ("enemy_fire", bool(game.enemy_bullets), "tutorial_combat_fire_hint"),
                  ("weapon_ready", any(n == 3 for n in game.weapons.charges.values()), "tutorial_combat_skill_hint"),
@@ -254,6 +286,7 @@ class TutorialController:
                 self.complete(game)
 
     def update(self, game):
+        """Check the current step's goal once per sub-step."""
         if self.transitioning or game.state != "playing":
             return
         if game.player.hp <= 0:
@@ -314,7 +347,11 @@ class TutorialController:
             self.update_combat(game)
 
     def lines(self, game):
-        """由当前真实状态选择提示；绑定名在显示时解析，设置回来立即更新。"""
+        """Return the instruction lines for the current step.
+
+        Chosen from the real current state; key names are resolved at draw time so
+        changes made in settings show immediately.
+        """
         tr = game.text
         keys = {action: game.binding_name(action) for action in game.preferences.bindings}
         if self.step == 1:

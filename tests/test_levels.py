@@ -1,3 +1,4 @@
+"""Level selection, level configuration and returning between screens."""
 import unittest
 from collections import Counter
 
@@ -8,12 +9,14 @@ from settings import DIFFICULTIES, LEVEL_CONFIGS, LEVELS, WAVES
 
 
 def click_button(game, action):
+    """Click the center of a named button."""
     position = next(rect.center for name, _, rect in game.buttons() if name == action)
     game.handle_events([pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=position),
                         pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=position)])
 
 
 class LevelTests(unittest.TestCase):
+    """Three-level entry and configuration rules."""
     def test_three_mouse_entries_start_with_chosen_difficulty_and_fresh_input(self):
         for language in ("en", "zh-CN"):
             for difficulty in DIFFICULTIES:
@@ -119,7 +122,8 @@ class LevelTests(unittest.TestCase):
 
     def test_level_configuration_reaches_every_wave_and_boss_without_leaking(self):
         for difficulty, base_boss_hp in (("easy", 1920), ("standard", 2400), ("hard", 3000)):
-            # 同一实例反复切换，验证关卡 3 的增量不会污染后续关卡 2。
+            # Switch the same instance back and forth to prove level 3's extra enemies
+            # never leak into a later level 2.
             game = Game(menu=True)
             for level in (3, 2, 3):
                 with self.subTest(difficulty=difficulty, level=level):

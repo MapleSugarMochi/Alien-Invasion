@@ -1,4 +1,4 @@
-"""制作可移植源码候选包，不包含虚拟环境、Git 元数据或临时文件。"""
+"""Build a portable source package without the virtual environment, Git data or temporary files."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
+    """Copy the source files and assets into a zip under dist/ and verify its contents."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "dist/Alien-Invasion-candidate.zip")
     args = parser.parse_args()
@@ -21,7 +22,7 @@ def main():
         ("player", "scout", "shooter", "heavy", "boss", "meteor_small", "meteor_large"))
     relative_paths = {p.relative_to(ROOT).as_posix() for p in files}
     if not set(required) <= relative_paths:
-        raise RuntimeError("候选包缺少必要源码或资源")
+        raise RuntimeError("Package is missing required source files or assets")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(args.output, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in files:

@@ -1,4 +1,9 @@
-"""攻击请求、弹丸与共用冷却，不修改全局生命或统计。"""
+"""Player weapons: shot requests, projectiles, cooldowns and fire support.
+
+Functions here return attack requests and target lists; they never change
+global health or score. Game applies the results so that every damage path
+goes through one place.
+"""
 from dataclasses import dataclass
 import math
 from pygame import Vector2
@@ -7,14 +12,28 @@ from geometry import screen_fraction
 
 
 def valid_targets(candidates):
+    """Filter candidates to those alive and inside the battle area."""
     return [t for t in candidates if t.damageable and t.on_screen]
 
 
 def nearest_aim(candidates, aim):
+    """Sort valid targets by distance to the aim point, breaking ties by id.
+
+    Stable id tie-breaking keeps target choice deterministic and testable.
+    """
     return sorted(valid_targets(candidates), key=lambda t: (t.pos.distance_squared_to(aim), t.id))
 
 
 def arc_chain(player, aim, candidates):
+    """Choose up to three targets for one chain-lightning shot.
+
+    The first target must be within 300 px and inside a 90 degree cone in front
+    of the ship; among those, the one nearest the mouse aim wins. Each further
+    link jumps to the nearest unhit enemy within 130 px of the previous one.
+
+    Returns:
+        The ordered list of hit targets (possibly empty).
+    """
     enemies = valid_targets(candidates)
     first = []
     for enemy in enemies:
@@ -36,6 +55,18 @@ def arc_chain(player, aim, candidates):
 
 @dataclass
 class Projectile:
+    """A straight-flying bullet (the textbook's Bullet class).
+
+    Attributes:
+        pos: Current position.
+        velocity: Pixels per second.
+        damage: Damage dealt on hit.
+        radius: Collision radius.
+        source: "bullet", "missile" or "enemy"; decides who it can hit.
+        remaining_range: Distance left before it expires.
+        remaining_life: Seconds left before it expires.
+        alive: False once it hit something or expired.
+    """
     pos: Vector2
     velocity: Vector2
     damage: int = 10
@@ -46,6 +77,13 @@ class Projectile:
     alive: bool = True
 
     def advance(self, dt):
+        """Move for one step, clipped at the screen edge and by range/lifetime.
+
+        Returns:
+            (start, end, fraction, expired): the segment travelled this step, the
+            fraction of the step it covers (for moving targets), and whether the
+            projectile ran out of screen, range or lifetime.
+        """
         start = self.pos.copy()
         speed = self.velocity.length()
         available = min(dt, self.remaining_life, self.remaining_range / speed if speed else dt)
@@ -61,11 +99,17 @@ class Projectile:
 
 
 class Missile(Projectile):
+    """A homing missile with a 3 s lifetime and a capped turn rate."""
     def __init__(self, pos, direction):
         super().__init__(pos, direction * 420, 60, 6, "missile", float("inf"), 3)
         self.target_id = None
 
     def turn(self, dt, candidates, aim):
+        """Steer toward a target, turning at most 360 degrees per second.
+
+        Keeps its current target while it stays valid and within 650 px; otherwise
+        picks the target nearest the mouse aim. With no target it flies straight.
+        """
         candidates = [t for t in valid_targets(candidates) if self.pos.distance_to(t.pos) <= 650 + 1e-9]
         target = next((t for t in candidates if t.id == self.target_id), None)
         if target is None:
@@ -82,10 +126,16 @@ class Missile(Projectile):
 
 @dataclass
 class ArcAttack:
+    """Result of one chain-lightning shot: the targets it hits, in order."""
     targets: list
 
 
 class WeaponController:
+    """Tracks the active weapon, its cooldown and Q/E charges.
+
+    Missiles and arc replace the basic gun for 5 seconds after activation and
+    need three charges. Switching weapons never resets the cooldown.
+    """
     intervals = {"bullet": .12, "missile": .4, "arc": .2}
 
     def __init__(self):
@@ -98,19 +148,28 @@ class WeaponController:
 
     @property
     def interval(self):
+        """Cooldown in seconds of the active weapon."""
         return self.intervals[self.active]
 
     def switch(self, kind):
+        """Change weapon, keeping any cooldown left from the last shot."""
         self.active = kind
         if self.last_shot_at is not None:
             self.ready_at = max(self.ready_at, self.last_shot_at + self.interval)
 
     def expire(self, now):
+        """Return to the basic gun once the special weapon's 5 seconds end."""
         if self.active != "bullet" and now + 1e-9 >= self.active_until:
             self.switch("bullet")
             self.active_until = 0
 
     def try_activate(self, kind, now):
+        """Spend three charges to activate a special weapon.
+
+        Returns:
+            True on success; False (with a short failure flash) if another special
+            weapon is active or charges are missing.
+        """
         self.expire(now)
         if self.active != "bullet" or self.charges[kind] < 3:
             self.failed_until[kind] = now + .3
@@ -121,6 +180,11 @@ class WeaponController:
         return True
 
     def try_fire(self, now, player, aim=None, targets=()):
+        """Fire the active weapon if the cooldown allows.
+
+        Returns:
+            A Projectile, Missile or ArcAttack, or None while cooling down.
+        """
         if now + 1e-9 < self.ready_at:
             return None
         self.last_shot_at, self.ready_at = now, now + self.interval
@@ -133,6 +197,7 @@ class WeaponController:
 
 @dataclass
 class SupportRound:
+    """One lock-on strike round of fire support and its progress flags."""
     number: int
     start: float
     ids: list
@@ -141,7 +206,12 @@ class SupportRound:
 
 
 class SupportController:
-    """有限五轮任务，稳定 ID 防止失效引用与同轮重复打击。"""
+    """Fire support: five lock-on rounds over 7.5 seconds.
+
+    Each round starts every 1.5 s, locks up to three different targets nearest
+    the aim, launches at +0.4 s and hits at +0.65 s. Stable ids prevent stale
+    references and double hits within one round.
+    """
     def __init__(self):
         self.active = False
         self.start_at = 0.0
@@ -151,6 +221,7 @@ class SupportController:
         self.failed_until = 0.0
 
     def start(self, now):
+        """Begin a support run. Returns False if one is already active."""
         if self.active:
             return False
         self.active = True
@@ -160,16 +231,19 @@ class SupportController:
         return True
 
     def cancel(self):
+        """Stop support immediately and drop pending rounds."""
         self.active = False
         self.rounds.clear()
 
     def expire(self, now):
+        """End support at its deadline. Returns True if it just ended."""
         if self.active and now + 1e-9 >= self.end_at:
             self.cancel()
             return True
         return False
 
     def deadlines(self):
+        """Times of upcoming support events, used by Game to split frames."""
         if not self.active:
             return []
         times = [self.end_at]
@@ -183,6 +257,15 @@ class SupportController:
         return times
 
     def update(self, now, candidates, aim):
+        """Advance rounds and return the events that happened.
+
+        Locked targets that died or left the screen before launch are replaced by
+        other valid targets when possible.
+
+        Returns:
+            A list of (event, round number, target ids) tuples, where event is
+            "round", "launch" or "hit".
+        """
         if not self.active:
             return []
         events = []

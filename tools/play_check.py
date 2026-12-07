@@ -1,7 +1,8 @@
-"""自动输入的真实规则运行；无跳波、无无敌、无伤害或生命改写。
+"""Automated play-through under the full rules: no wave skipping, invulnerability or health edits.
 
-用于流程回归，不能替代人工手感、声音和难度评价。渲染抽帧且默认
-不按墙钟限速，游戏时间仍严格按 1/60 秒推进。
+Used for flow regression; it cannot replace human judgement of feel, sound and
+difficulty. Frames are rendered at intervals and the wall clock is not throttled
+by default, but game time still advances in exact 1/60 s steps.
 """
 import argparse
 import json
@@ -24,7 +25,13 @@ from settings import WIDTH, HEIGHT, LEVELS
 
 
 def battle_pilot(game):
-    # 下半场持续移动避开瞄准弹；只有公开移动/瞄准/开火输入。
+    # Keep moving across the lower half to dodge aimed shots; uses only public
+    # move / aim / fire input.
+    """Choose movement, aim and fire for one frame of a real level.
+
+    Scores nine movement directions by distance to a target point and predicted
+    danger from bullets, meteors and enemies, then sends the best as key events.
+    """
     phase = (game.time * 300) % 1840
     desired = Vector2(180 + (phase if phase < 920 else 1840 - phase), 610)
     if game.pickups:
@@ -82,6 +89,7 @@ def battle_pilot(game):
 
 
 def pilot(game):
+    """Use the tutorial pilot on level 1 and the battle pilot otherwise."""
     if game.tutorial:
         from tools.tutorial_pilot import tutorial_pilot
         tutorial_pilot(game)
@@ -90,6 +98,7 @@ def pilot(game):
 
 
 def main():
+    """Parse options, play a full session and save screenshots and a JSON run log."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--difficulty", default="standard", choices=("easy", "standard", "hard"))
     parser.add_argument("--level", type=int, default=1, choices=LEVELS)
@@ -97,7 +106,7 @@ def main():
     parser.add_argument("--seed", type=int, default=5)
     parser.add_argument("--seconds", type=float, default=600)
     parser.add_argument("--mode", choices=("pilot", "idle"), default="pilot")
-    parser.add_argument("--realtime", action="store_true", help="每帧显示并按真实墙钟更新，记录 FPS")
+    parser.add_argument("--realtime", action="store_true", help="show every frame, run on the real wall clock and record FPS")
     parser.add_argument("--output", type=Path, default=ROOT / "docs/evidence")
     args = parser.parse_args()
     pygame.init()
@@ -110,7 +119,7 @@ def main():
         game.menu_action("level_select")
         game.menu_action(args.difficulty)
         game.menu_action(f"level_{args.level}")
-        # 注入随机源仅为复现随机序列；游戏数值与流程不变。
+        # The injected RNG only makes the random sequence reproducible; values and flow are unchanged.
         game.rng.seed(args.seed)
         frames = 0
         output = args.output
@@ -135,7 +144,8 @@ def main():
                 renderer.draw(surface, game)
                 pygame.display.flip()
                 if game.phase != last_phase:
-                    # 同一阶段会在每一波出现；独立文件避免快速覆盖被系统占用的截图。
+                    # The same phase repeats every wave; separate files avoid overwriting a
+                    # screenshot the OS may still have open.
                     pygame.image.save(surface, output / f"{args.difficulty}-{args.mode}-{game.phase}-{frames}.png")
                 last_phase = game.phase
                 if game.weapons.active not in saved_weapons:

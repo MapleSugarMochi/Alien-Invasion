@@ -1,4 +1,4 @@
-"""复杂教学条件、检查点清理和公开输入端到端回归。"""
+"""Regression tests for tutorial conditions, checkpoint cleanup and end-to-end public input."""
 import unittest
 from collections import Counter
 
@@ -14,6 +14,7 @@ from weapons import Projectile
 
 
 def scene(step):
+    """Create a level 1 game already at the given tutorial step."""
     game = Game(level=1, seed=5)
     game.tutorial.step = step
     game.tutorial.completed = list(range(1, step))
@@ -22,12 +23,14 @@ def scene(step):
 
 
 def click(game, action):
+    """Click the center of a named button."""
     rect = next(rect for name, _, rect in game.buttons() if name == action)
     game.handle_events([pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center),
                         pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=rect.center)])
 
 
 class TutorialTests(unittest.TestCase):
+    """Tutorial step conditions and checkpoints."""
     def test_combat_hints_use_real_conditions_once_per_checkpoint(self):
         game = scene(8)
         game.update(.1)

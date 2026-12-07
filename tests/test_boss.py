@@ -1,3 +1,4 @@
+"""Boss entry, attack patterns, phase transitions and victory."""
 import unittest
 
 from pygame import Vector2
@@ -8,6 +9,7 @@ from weapons import Projectile
 
 
 class BossTests(unittest.TestCase):
+    """Boss behaviour and phase-change rules."""
     def scene(self):
         game = Game(level=2)
         game.phase = "boss_fight"

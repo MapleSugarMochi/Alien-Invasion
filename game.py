@@ -1,4 +1,9 @@
-"""输入与游戏规则协调；显示层只读取这些状态。"""
+"""Game controller: input handling, game rules and state transitions.
+
+Game owns all world state and resolves every rule (movement, waves, damage,
+scoring, weapons, support and win/lose). The renderer only reads this state,
+so rules can be tested without a window.
+"""
 from dataclasses import dataclass, field
 import random
 
@@ -17,6 +22,7 @@ from tutorial import TutorialController
 
 @dataclass
 class InputState:
+    """Keys held, mouse aim and fire button, mapped through the key bindings."""
     keys: set[int] = field(default_factory=set)
     aim: Vector2 = field(default_factory=lambda: Vector2(640, 180))
     fire: bool = False
@@ -24,23 +30,42 @@ class InputState:
 
     @property
     def movement(self) -> Vector2:
+        """Movement direction from the bound keys, each axis -1, 0 or 1."""
         return Vector2(int(self.bindings["move_right"] in self.keys) - int(self.bindings["move_left"] in self.keys),
                        int(self.bindings["move_down"] in self.keys) - int(self.bindings["move_up"] in self.keys))
 
     @property
     def in_battle(self) -> bool:
+        """True when the mouse is over the battle area (not the HUD)."""
         return 0 <= self.aim.x <= WIDTH and HUD_HEIGHT <= self.aim.y <= HEIGHT
 
     @property
     def display_aim(self):
+        """Mouse aim clamped into the battle area."""
         return Vector2(max(0, min(WIDTH, self.aim.x)), max(HUD_HEIGHT, min(HEIGHT, self.aim.y)))
 
     def clear(self) -> None:
+        """Release all keys and the fire button (on pause, focus loss, etc.)."""
         self.keys.clear()
         self.fire = False
 
 
 class Game:
+    """Owns the world state and applies every game rule.
+
+    States: main_menu, level_select, settings, playing, paused, victory,
+    defeat, tutorial_complete and tutorial_retry. A normal level runs the
+    phases waves -> rest -> ... -> meteor_clear -> boss_warning -> boss_entry
+    -> boss_fight.
+
+    Args:
+        difficulty: Difficulty id for real levels.
+        seed: Optional random seed for reproducible runs.
+        menu: Start on the main menu instead of in battle.
+        language: Display language when no preferences are given.
+        preferences: Shared Preferences object (kept across restarts).
+        level: Level number 1-3; level 1 is the tutorial.
+    """
     def __init__(self, difficulty="standard", seed=None, menu=False, language=DEFAULT_LANGUAGE, preferences=None, level=1) -> None:
         if language not in TEXT:
             raise ValueError(f"Unsupported language: {language}")
@@ -85,12 +110,13 @@ class Game:
         self.save_failed = False
         self.ui_time = 0.0
         self.sound_events = []
-        # 仅供显示层读取的视觉事件；不参与规则、随机源或日志。
+        # Display-only events for the renderer; never used by rules, the RNG or the journal.
         self.visual_events = []
         self.tutorial = TutorialController(self) if level == 1 and not menu else None
 
     @property
     def language(self):
+        """Current display language (stored in preferences)."""
         return self.preferences.language
 
     @language.setter
@@ -99,6 +125,7 @@ class Game:
 
     @property
     def sfx_volume(self):
+        """Sound-effect volume 0-1 (stored in preferences)."""
         return self.preferences.sfx_volume
 
     @sfx_volume.setter
@@ -107,6 +134,7 @@ class Game:
 
     @property
     def music_volume(self):
+        """Music volume 0-1 (stored in preferences)."""
         return self.preferences.music_volume
 
     @music_volume.setter
@@ -115,33 +143,43 @@ class Game:
 
     @property
     def targets(self):
+        """Everything the player can damage: enemies plus the boss if alive."""
         return self.enemies + ([self.boss] if self.boss and self.boss.hp > 0 else [])
 
     def restart(self):
+        """Reset the session and return to level select."""
         self.reset_session(self.selected_difficulty, menu=True)
         self.state = "level_select"
 
     def reset_session(self, difficulty, menu=False, level=None):
+        """Rebuild all game state in place, keeping preferences."""
         preferences = self.preferences
         level = self.level if level is None else level
         self.support.cancel()
         self.__init__(difficulty, menu=menu, preferences=preferences, level=level)
 
     def start_session(self, difficulty, level=None):
+        """Start a level with the chosen difficulty and log the start."""
         self.reset_session(difficulty, level=level)
         self.journal.insert(0, {"time": 0.0, "event": "session_start", "difficulty": difficulty, "level": self.level})
 
     def to_menu(self):
+        """Reset the session and show the main menu."""
         self.reset_session(self.selected_difficulty, menu=True)
 
     def text(self, key, **values):
+        """Translate a text key into the current language."""
         return translate(self.language, key, **values)
 
     def binding_name(self, action):
+        """Readable name of the key bound to an action."""
         return key_name(self.preferences.bindings[action])
 
     def control_rows(self):
-        """两列表格与点击范围共用；鼠标瞄准和射击为固定操作。"""
+        """Rows of the key-binding table and their click areas.
+
+        Mouse aim and left-click fire are fixed and listed for reference only.
+        """
         rows = []
         for index, action in enumerate((*DEFAULT_BINDINGS, "aim", "fire")):
             label = self.binding_name(action) if action in DEFAULT_BINDINGS else self.text("mouse_move" if action == "aim" else "mouse_left")
@@ -150,17 +188,21 @@ class Game:
         return rows
 
     def sliders(self):
+        """Volume slider names and their click areas."""
         return [("sfx_volume", pygame.Rect(720, 325, 440, 24)),
                 ("music_volume", pygame.Rect(720, 435, 440, 24))]
 
     def save_preferences(self):
+        """Save preferences and remember whether saving failed."""
         self.save_failed = not self.preferences.save()
 
     def set_slider(self, attribute, x):
+        """Set a volume from a mouse x position on its slider."""
         rect = next(rect for name, rect in self.sliders() if name == attribute)
         setattr(self, attribute, round(max(0, min(1, (x - rect.left) / rect.width)), 2))
 
     def open_settings(self):
+        """Open settings from the menu, pause screen or level select."""
         if self.state not in ("main_menu", "paused", "level_select"):
             return
         self.settings_return_state = self.state
@@ -170,13 +212,18 @@ class Game:
         self.editing_binding = self.dragging_slider = None
 
     def close_settings(self):
+        """Save and return to the screen that opened settings."""
         self.save_preferences()
         self.state = self.settings_return_state
         self.editing_binding = self.dragging_slider = None
         self.input.clear()
 
     def buttons(self):
-        """点击范围与显示共用，避免不同界面的命中区漂移。"""
+        """Buttons for the current screen as (action, label, rect).
+
+        Drawing and click detection use the same list, so hit areas can never
+        drift away from what is shown.
+        """
         options = {
             "main_menu": [("level_select", "start_game"), ("settings", "settings"), ("quit", "quit")],
             "level_select": [(f"level_{number}", "level_name") for number in LEVELS] +
@@ -212,6 +259,7 @@ class Game:
         return buttons
 
     def menu_action(self, action):
+        """Carry out a button action for the current screen."""
         if action.startswith("tutorial_"):
             if not self.tutorial:
                 return
@@ -265,11 +313,13 @@ class Game:
             self.save_preferences()
 
     def finish(self, result):
+        """End the battle with "victory", "defeat" or "tutorial_complete"."""
         self.state = result
         self.clear_battle_resources()
         self.record(result, score=self.score, kills=self.kills)
 
     def clear_battle_resources(self):
+        """Drop input, pickups, warnings, support and energy when a battle ends."""
         self.input.clear()
         self.commands.clear()
         self.pickups.clear()
@@ -278,29 +328,40 @@ class Game:
         self.energy_units = 0
 
     def next_id(self):
+        """Return a new unique entity id."""
         self._entity_id += 1
         return self._entity_id
 
     def visual(self, kind, pos, **data):
+        """Queue a display-only event for the renderer (never affects rules)."""
         self.visual_events.append({"kind": kind, "time": self.time, "pos": Vector2(pos), **data})
         if len(self.visual_events) > 256:
             del self.visual_events[:-256]
 
     def record(self, name, **data):
+        """Append a timestamped event to the journal used by tests and tools."""
         self.journal.append({"time": round(self.time, 6), "event": name, **data})
 
     def pause(self):
+        """Pause the battle and release all input."""
         self.state = "paused"
         self.input.clear()
         self.commands.clear()
 
     def resume(self):
+        """Resume the battle; the fire button must be pressed again."""
         self.state = "playing"
         self.input.clear()
         self.commands.clear()
 
     def activate_commands(self):
-        # 共享键可触发多个动作，仍遵守武器互斥、能量和支援优先的规则。
+        # A shared key may trigger several actions; support goes first, then weapons
+        # follow their own exclusivity and charge rules.
+        """Apply the Q/E/X presses collected this frame.
+
+        Support is handled first so that a key shared by several actions still
+        follows the weapon exclusivity and energy rules.
+        """
         for command in sorted(self.commands, key=lambda c: c != "support"):
             if command == "support":
                 self.try_support()
@@ -311,6 +372,7 @@ class Game:
         self.commands.clear()
 
     def handle_events(self, events) -> None:
+        """Translate pygame events into state changes for the current screen."""
         for event in events:
             if event.type == pygame.QUIT:
                 self.menu_action("quit")
@@ -400,9 +462,17 @@ class Game:
                 self.input.clear()
 
     def update(self, dt: float) -> None:
+        """Advance the game by one frame.
+
+        The frame is split into sub-steps of at most 1/60 s, and further at every
+        scheduled deadline (next spawn, next shot, support round, weapon expiry,
+        boss attack ...). Each event therefore happens at its exact time whatever
+        the frame rate. Victory and defeat are judged once at the end of the frame.
+        """
         self.ui_time += max(0, dt)
         if self.tutorial and self.tutorial.transitioning and self.state != "playing":
-            # 设置动画仍使用 UI 时间，但教学过渡必须和战斗一样暂停。
+            # Settings animations keep using UI time, but a tutorial transition must
+            # pause just like the battle.
             self.tutorial.transition_until += max(0, dt)
         if not self.running or self.state != "playing":
             return
@@ -411,14 +481,16 @@ class Game:
             return
         self.weapons.expire(self.time)
         self.expire_support()
-        # 同刻 X 先于伤害，避免已启动的支援仍收到当帧回能。
+        # Apply X before damage in the same instant so support that has just
+        # started does not receive energy from this frame.
         self.activate_commands()
         self.timed_events()
         if self.tutorial and (self.tutorial.transitioning or self.state != "playing"):
             return
         self.update_support()
         self.fire_weapon()
-        # 保留整帧时间，以小步处理运动；胜负在整帧最后统一判定。
+        # Deadline scheduling: consume the whole frame in small steps, cutting a step
+        # short at the next scheduled event. Win/lose is judged once at the end.
         remaining = dt
         while remaining > 1e-9:
             step = min(remaining, 1 / 60)
@@ -458,7 +530,8 @@ class Game:
     def _step(self, dt):
         self.time += dt
         self.weapons.expire(self.time)
-        # 支援采用 [start, end)，截止时先清空，再允许该时刻常态伤害回能。
+        # Support covers [start, end): clear it at its deadline first, so damage at
+        # that same instant earns energy normally.
         self.expire_support()
         self.player.update(dt, self.input.movement, self.input.display_aim)
         for enemy in self.enemies:
@@ -500,6 +573,7 @@ class Game:
         self.fire_weapon()
 
     def timed_events(self):
+        """Run time-based rules: supply drops, meteors, waves, rests and boss arrival."""
         if self.tutorial:
             self.tutorial.update(self)
             return
@@ -548,7 +622,11 @@ class Game:
             self.record("boss_spawn")
 
     def drop_supply(self):
-        """教程实战和正式关卡复用同一随机补给规则及随机源顺序。"""
+        """Drop one random supply (health, missile or arc) at the top every 7 s.
+
+        The tutorial's combat step and the real levels share this rule and use the
+        random generator in the same order.
+        """
         x = self.rng.uniform(48, 1232)
         if self.player.pos.distance_to(Vector2(x, 78)) <= 28:
             x = 48 if self.player.pos.x > 640 else 1232
@@ -558,6 +636,7 @@ class Game:
         self.next_drop += 7
 
     def fire_weapon(self):
+        """Fire the active weapon while the button is held over the battle area."""
         if self.tutorial and (self.tutorial.transitioning or self.tutorial.step == 1 or self.state != "playing"):
             return
         if self.player.hp > 0 and not (self.boss and self.boss.hp <= 0) and self.input.fire and self.input.in_battle:
@@ -580,6 +659,11 @@ class Game:
                     self.projectiles.append(projectile)
 
     def try_support(self):
+        """Start fire support if energy is full and none is running.
+
+        Returns:
+            True if support started.
+        """
         if self.tutorial and self.tutorial.step == 7 and self.tutorial.progress < 5:
             self.support.failed_until = self.time + .3
             return False
@@ -595,6 +679,7 @@ class Game:
         return True
 
     def expire_support(self):
+        """End support at its deadline and empty the energy bar."""
         if self.support.expire(self.time):
             self.energy_units = 0
             self.record("support_end")
@@ -602,6 +687,11 @@ class Game:
                 self.tutorial.support_ended = True
 
     def update_support(self):
+        """Apply support events: lock sounds, and damage on hit.
+
+        A hit destroys a regular enemy outright and takes 10% of the boss's maximum
+        health.
+        """
         for event, number, ids in self.support.update(self.time, self.targets, self.input.display_aim):
             self.record("support_" + event, round=number, targets=ids)
             if event == "hit":
@@ -620,6 +710,13 @@ class Game:
             self.energy_units = 0
 
     def collect(self, pickup):
+        """Apply a pickup if it would have an effect.
+
+        Full health or three full charges leave the pickup in place.
+
+        Returns:
+            True if the pickup was used.
+        """
         if pickup.kind == "health":
             if self.player.hp >= 100:
                 return False
@@ -635,6 +732,12 @@ class Game:
         return True
 
     def resolve_projectile(self, projectile, dt, targets):
+        """Move a projectile for one step and resolve its first hit.
+
+        Uses swept collision against every target's motion during the step, so the
+        earliest contact wins even at high speed. Missiles also deal splash damage
+        to everything within 70 px of the blast.
+        """
         if not projectile.alive or not (0 <= projectile.pos.x <= WIDTH and 0 <= projectile.pos.y <= HEIGHT):
             projectile.alive = False
             return
@@ -648,7 +751,8 @@ class Game:
             target_end = target.previous.lerp(target.pos, fraction)
             hit = moving_hit(start, end, target.previous, target_end, target.radius + projectile.radius)
             if hit is not None:
-                # 敌弹同刻先由陨石吸收；稳定 ID 决定其他平局。
+                # Earliest contact wins. At equal times a meteor absorbs an enemy bullet
+                # first; stable ids decide any other tie.
                 hits.append((hit, getattr(target, "id", 10**9), target))
         if hits:
             t, _, target = min(hits, key=lambda item: (item[0], item[1]))
@@ -661,7 +765,8 @@ class Game:
                 self.apply_damage(target, projectile.damage, projectile.source)
                 if isinstance(projectile, Missile):
                     self.sound_events.append("explosion")
-                    # 主目标只吃一次直接伤害；其余圆与爆炸圆相交才溅射。
+                    # The direct target takes the hit only once; others take splash
+                    # damage if their circle overlaps the blast circle.
                     for other in self.targets + self.meteors:
                         if other is not target and other.pos.distance_to(projectile.pos) <= 70 + other.radius:
                             self.apply_damage(other, 20, "missile_splash")
@@ -671,6 +776,14 @@ class Game:
             projectile.alive = False
 
     def apply_damage(self, target, amount, source):
+        """The single place where damage is applied (unified damage resolution).
+
+        Clamps damage to the remaining hit points, grants battle energy for
+        player-weapon damage, triggers boss phase changes and finalizes kills.
+
+        Returns:
+            The damage actually dealt.
+        """
         if not target.damageable:
             return 0
         actual = min(target.hp, max(1, int(amount)))
@@ -690,6 +803,7 @@ class Game:
         return actual
 
     def finalize_kill(self, target, source="bullet"):
+        """Award score, kill count and energy once per destroyed enemy."""
         if target.settled:
             return
         target.settled = True
@@ -703,6 +817,11 @@ class Game:
             self.tutorial.on_kill(self, target, source)
 
     def damage_player(self, amount):
+        """Damage the player unless invulnerable; starts 0.8 s of invulnerability.
+
+        Returns:
+            True if the damage was applied.
+        """
         if self.time + 1e-9 < self.player.invulnerable_until or self.player.hp <= 0:
             return False
         self.player.hp = max(0, self.player.hp - int(amount))
@@ -712,6 +831,11 @@ class Game:
         return True
 
     def contacts(self):
+        """Resolve ship-to-ship and ship-to-meteor contact.
+
+        Contact damages the player, destroys a regular enemy, and pushes the
+        player out so contact cannot repeat every frame.
+        """
         for target in self.targets + self.meteors:
             if target.hp <= 0:
                 continue

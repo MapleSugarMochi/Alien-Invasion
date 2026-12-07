@@ -1,3 +1,4 @@
+"""Wave queues, on-screen caps, supply drops and meteors."""
 import unittest
 from collections import Counter
 
@@ -10,6 +11,7 @@ from waves import WaveController
 
 
 class WaveTests(unittest.TestCase):
+    """Wave spawning and pacing rules."""
     def test_all_waves_leave_naturally_with_caps(self):
         for difficulty in DIFFICULTIES.values():
             for level in (2, 3):
@@ -27,7 +29,7 @@ class WaveTests(unittest.TestCase):
             active.append(first)
             total += 1
             counts[first.kind] += 1
-            # 简单上限为 3，慢速侧面重型入场和 10 秒停留会拉长波次。
+            # Easy caps at 3 enemies; slow side-entering heavies and their 10 s hold make waves longer.
             deadline = now + 120
             while wave.queue or active:
                 now += 1 / 60

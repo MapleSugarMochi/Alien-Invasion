@@ -1,3 +1,4 @@
+"""Homing missiles, chain arc, charges and weapon switching."""
 import unittest
 from pygame import Vector2
 
@@ -7,6 +8,7 @@ from weapons import ArcAttack, Missile, WeaponController, arc_chain
 
 
 class SpecialWeaponTests(unittest.TestCase):
+    """Q/E special weapon rules."""
     def test_three_charges_exclusive_duration_and_shared_cooldown(self):
         player = Player()
         weapons = WeaponController()

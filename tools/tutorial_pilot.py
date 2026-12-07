@@ -1,15 +1,17 @@
-"""教程检查的公开输入策略；只发键鼠事件，不写教学进度或战斗数值。"""
+"""Public-input strategy for tutorial checks; sends only key and mouse events, never writes tutorial progress or combat values."""
 import pygame
 from pygame import Vector2
 
 
 def tap(game, action):
+    """Press and release the key bound to an action."""
     key = game.preferences.bindings[action]
     game.handle_events([pygame.event.Event(pygame.KEYDOWN, key=key),
                         pygame.event.Event(pygame.KEYUP, key=key)])
 
 
 def controls(game, destination=None, aim=None, fire=False):
+    """Send key and mouse events that move toward a point, aim and set the fire button."""
     desired = set()
     if destination is not None:
         delta = Vector2(destination) - game.player.pos
@@ -28,6 +30,7 @@ def controls(game, destination=None, aim=None, fire=False):
 
 
 def tutorial_pilot(game):
+    """Choose input for the current tutorial step using only public key and mouse events."""
     tutorial = game.tutorial
     if tutorial.transitioning:
         controls(game)

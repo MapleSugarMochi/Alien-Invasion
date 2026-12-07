@@ -1,4 +1,4 @@
-"""真实 SDL 窗口中的可重复输入检查；不代替人工手感验收。"""
+"""Repeatable input check in a real SDL window; does not replace manual play testing."""
 import argparse
 import os
 from pathlib import Path
@@ -15,6 +15,7 @@ from settings import HEIGHT, WIDTH
 
 
 def main():
+    """Open a real window and check rendering, movement, aim, bounds and quitting."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "docs/evidence")
     args = parser.parse_args()
@@ -63,7 +64,7 @@ def main():
         game.update(0)
         assert game.player.direction == old_direction
         game.input.aim.update(640, 180)
-        # P2 场景：真实窗口中走完射击、受伤、暂停和重新按下流程。
+        # Stage P2 scene: shoot, get hit, pause and press fire again in a real window.
         pygame.event.clear()
         game.enemies.clear()
         game.meteors.clear()

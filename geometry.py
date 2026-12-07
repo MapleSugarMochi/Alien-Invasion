@@ -1,11 +1,29 @@
-"""共用圆形几何；旋转精灵不改变碰撞范围。"""
+"""Shared circle geometry for swept collision tests.
+
+All collisions use circles; rotating a sprite never changes its hit area.
+"""
 import math
 from pygame import Vector2
 from settings import WIDTH, HEIGHT
 
 
 def circle_hit(start: Vector2, end: Vector2, center: Vector2, radius: float):
-    """返回线段最早交圆的比例，初始重叠为 0，无交点为 None。"""
+    """Find where a moving point first touches a circle (swept collision).
+
+    Solves |start + t * (end - start) - center| = radius for the smallest t in
+    [0, 1]. Testing the whole path of the frame, rather than only the end
+    position, stops fast bullets from tunnelling through small targets.
+
+    Args:
+        start: Position at the beginning of the step.
+        end: Position at the end of the step.
+        center: Circle center.
+        radius: Combined radius (target radius plus projectile radius).
+
+    Returns:
+        The fraction of the step at first contact, 0.0 if the point already
+        overlaps the circle, or None if the path misses it.
+    """
     offset, delta = start - center, end - start
     c = offset.length_squared() - radius * radius
     if c <= 0:
@@ -22,11 +40,27 @@ def circle_hit(start: Vector2, end: Vector2, center: Vector2, radius: float):
 
 
 def moving_hit(start, end, old_target, target, radius):
+    """Swept test when both the point and the circle move during the step.
+
+    Works in the target's frame of reference: subtracting the target's motion
+    turns the problem into a single circle_hit call.
+
+    Returns:
+        Fraction of the step at first contact, or None.
+    """
     return circle_hit(start - old_target, end - target, Vector2(), radius)
 
 
 def screen_fraction(start, end):
-    """截取弹丸中心出屏前的轨迹，避免回收后命中。"""
+    """Return how much of a step stays inside the logical screen.
+
+    Projectiles are removed once their center leaves the screen, so the step is
+    clipped at the edge to stop off-screen hits.
+
+    Returns:
+        1.0 if the whole step is on screen, 0.0 if it starts off screen,
+        otherwise the fraction reached before crossing the edge.
+    """
     if not (0 <= start.x <= WIDTH and 0 <= start.y <= HEIGHT):
         return 0.0
     fraction = 1.0

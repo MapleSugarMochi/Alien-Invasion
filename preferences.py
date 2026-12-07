@@ -1,4 +1,8 @@
-"""玩家偏好与键位；仅正式入口加载磁盘，测试和检查工具默认隔离。"""
+"""Player preferences: language, volumes and key bindings.
+
+Only the real game entry point loads from disk; tests and check tools use
+in-memory defaults so they never touch the player's settings file.
+"""
 from collections import Counter
 from dataclasses import dataclass, field
 import json
@@ -22,11 +26,13 @@ DEFAULT_BINDINGS = {
 
 
 def key_name(key):
+    """Readable name for a pygame key code, e.g. "W", "F1" or "Escape"."""
     name = pygame.key.name(key)
     return name.upper() if len(name) == 1 or name.startswith("f") and name[1:].isdigit() else name.title()
 
 
 def valid_key(key):
+    """True if the value is a real pygame key code."""
     try:
         return type(key) is int and key > 0 and bool(pygame.key.name(key))
     except (ValueError, OverflowError):
@@ -35,6 +41,7 @@ def valid_key(key):
 
 @dataclass
 class Preferences:
+    """Saved player settings with safe defaults."""
     language: str = DEFAULT_LANGUAGE
     sfx_volume: float = .45
     music_volume: float = .35
@@ -43,6 +50,11 @@ class Preferences:
 
     @classmethod
     def load(cls, path=PREFERENCES_PATH):
+        """Read settings from JSON, ignoring any invalid or missing values.
+
+        Returns:
+            A Preferences object; defaults are used if the file is unreadable.
+        """
         result = cls(path=path)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -64,6 +76,11 @@ class Preferences:
         return result
 
     def save(self):
+        """Write settings atomically (temporary file, then replace).
+
+        Returns:
+            True on success or when there is no file path; False on an OS error.
+        """
         if self.path is None:
             return True
         data = {"language": self.language, "sfx_volume": self.sfx_volume,
@@ -77,10 +94,12 @@ class Preferences:
         return True
 
     def reset_keys(self):
-        # 原地更新，让输入状态引用的键位表始终有效。
+        # Update in place: InputState holds a reference to this same dict.
+        """Restore default key bindings."""
         self.bindings.clear()
         self.bindings.update(DEFAULT_BINDINGS)
 
     def conflicts(self):
+        """Return the actions whose key is also bound to another action."""
         counts = Counter(self.bindings.values())
         return {action for action, key in self.bindings.items() if counts[key] > 1}
