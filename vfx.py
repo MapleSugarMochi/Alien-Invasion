@@ -294,8 +294,8 @@ class VisualEffects:
         pygame.draw.aaline(surface, (243, 200, 188), rear, rear - Vector2(0, length * .55))
 
     def boss_thrusters(self, surface, boss, t):
-        # Drawn under the hull so only the glow shows around its edge.
         """Draw engine glows behind the mothership hull."""
+        # Drawn under the hull so only the glow shows around its edge.
         for dx, dy in ((-110, -70), (0, -86), (110, -70)):
             self.glow.draw(surface, CORAL, boss.pos + Vector2(dx, dy), 34, .3 + .06 * math.sin(t * 9 + dx))
 

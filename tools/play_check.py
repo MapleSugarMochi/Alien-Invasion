@@ -25,13 +25,13 @@ from settings import WIDTH, HEIGHT, LEVELS
 
 
 def battle_pilot(game):
-    # Keep moving across the lower half to dodge aimed shots; uses only public
-    # move / aim / fire input.
     """Choose movement, aim and fire for one frame of a real level.
 
     Scores nine movement directions by distance to a target point and predicted
     danger from bullets, meteors and enemies, then sends the best as key events.
     """
+    # Keep moving across the lower half to dodge aimed shots; uses only public
+    # move / aim / fire input.
     phase = (game.time * 300) % 1840
     desired = Vector2(180 + (phase if phase < 920 else 1840 - phase), 610)
     if game.pickups:

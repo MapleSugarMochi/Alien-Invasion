@@ -10,9 +10,9 @@ from art import icon
 
 
 class Resources:
+    """Owns all loaded images, sounds and the music track."""
     # Each sprite is a separate file; sizes are bounding boxes and ships keep
     # their aspect ratio inside them.
-    """Owns all loaded images, sounds and the music track."""
     sprite_sizes = {"player": (64, 64), "scout": (48, 48), "shooter": (64, 64),
                     "heavy": (96, 96), "boss": (384, 192),
                     "meteor_small": (64, 64), "meteor_large": (96, 96)}
@@ -76,8 +76,8 @@ class Resources:
                     self.warnings.append(f"Could not load music, continuing without it: {error}")
 
     def sprite(self, name, angle=0):
-        # Cache whole degrees only so continuous turning cannot grow the cache forever.
         """Return a sprite rotated by a whole number of degrees (cached)."""
+        # Cache whole degrees only so continuous turning cannot grow the cache forever.
         key = (name, round(angle) % 360)
         if key not in self.rotations:
             self.rotations[key] = pygame.transform.rotate(self.images[name], key[1])

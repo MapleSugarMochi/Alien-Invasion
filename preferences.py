@@ -94,8 +94,8 @@ class Preferences:
         return True
 
     def reset_keys(self):
-        # Update in place: InputState holds a reference to this same dict.
         """Restore default key bindings."""
+        # Update in place: InputState holds a reference to this same dict.
         self.bindings.clear()
         self.bindings.update(DEFAULT_BINDINGS)
 

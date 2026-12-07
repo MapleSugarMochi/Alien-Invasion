@@ -90,9 +90,9 @@ class TutorialController:
         game.record("tutorial_step_start", step=self.step, retry=retry, hp=game.player.hp)
 
     def retry(self, game, reason):
+        """Restart the current step and show why it failed."""
         # Restore this step's checkpoint. Meteor dodges already done are kept, and
         # score cannot be farmed by retrying.
-        """Restart the current step and show why it failed."""
         saved = self.progress if self.step == 3 else 0
         self.retries += 1
         game.record("tutorial_retry", step=self.step, reason=reason, count=self.retries)
@@ -240,8 +240,8 @@ class TutorialController:
             game.record("meteor_warning")
 
     def update_combat(self, game):
-        # Show each hint once, the first time its situation appears; never pause combat.
         """Step 8: run two real waves with first-time hints."""
+        # Show each hint once, the first time its situation appears; never pause combat.
         hints = (("low_hp", game.player.hp <= 50, "tutorial_combat_health_hint"),
                  ("enemy_fire", bool(game.enemy_bullets), "tutorial_combat_fire_hint"),
                  ("weapon_ready", any(n == 3 for n in game.weapons.charges.values()), "tutorial_combat_skill_hint"),

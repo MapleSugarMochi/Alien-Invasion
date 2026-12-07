@@ -355,8 +355,6 @@ class Game:
         self.commands.clear()
 
     def activate_commands(self):
-        # A shared key may trigger several actions; support goes first, then weapons
-        # follow their own exclusivity and charge rules.
         """Apply the Q/E/X presses collected this frame.
 
         Support is handled first so that a key shared by several actions still
