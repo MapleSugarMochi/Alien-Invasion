@@ -6,7 +6,7 @@ When the cap is full the queue waits; spawns are never dropped or bunched.
 from collections import deque
 
 from entities import Enemy
-from settings import WAVES
+from settings import ENEMY_STATS, WAVES
 
 
 class WaveController:
@@ -74,6 +74,6 @@ def wave_spawn(entity_id, kind, wave, index, difficulty, now):
         x = (160, 480, 800, 1120)[index // 3 % 4]
     if wave == 10:
         side = 1 if index % 2 == 0 else -1
-    radius = {"scout": 16, "shooter": 22, "heavy": 30}[kind]
+    radius = ENEMY_STATS[kind].radius
     pos = ((-radius if side == 1 else 1280 + radius), 110) if side else (x, 64 - radius)
     return Enemy.create(entity_id, kind, pos, difficulty, now, route, side)

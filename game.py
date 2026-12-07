@@ -16,7 +16,7 @@ from geometry import moving_hit
 from localization import DEFAULT_LANGUAGE, TEXT, translate
 from preferences import DEFAULT_BINDINGS, Preferences, key_name, valid_key
 from weapons import ArcAttack, Missile, Projectile, SupportController, WeaponController
-from settings import DIFFICULTIES, HEIGHT, HUD_HEIGHT, LEVEL_CONFIGS, LEVELS, TUTORIAL_DIFFICULTY, WIDTH
+from settings import BOSS_SCORE, DIFFICULTIES, ENEMY_STATS, HEIGHT, HUD_HEIGHT, LEVEL_CONFIGS, LEVELS, TUTORIAL_DIFFICULTY, WIDTH
 from waves import WaveController
 from tutorial import TutorialController
 
@@ -915,10 +915,11 @@ class Game:
         if target.settled:
             return
         target.settled = True
-        self.score += {"scout": 100, "shooter": 200, "heavy": 500, "boss": 5000}.get(target.kind, 0)
+        stats = ENEMY_STATS.get(target.kind)  # None for the boss
+        self.score += stats.score if stats else BOSS_SCORE
         self.kills += 1
         if not self.support.active:
-            self.energy_units = min(1000, self.energy_units + {"scout": 20, "shooter": 40, "heavy": 80}.get(target.kind, 0))
+            self.energy_units = min(1000, self.energy_units + (stats.energy if stats else 0))
         self.record("kill", id=target.id, kind=target.kind)
         self.visual("kill", target.pos, id=target.id, enemy=target.kind, radius=target.radius)
         if self.tutorial and isinstance(target, Enemy):

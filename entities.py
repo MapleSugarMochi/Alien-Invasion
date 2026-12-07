@@ -194,12 +194,13 @@ class Enemy:
         Returns:
             The new Enemy.
         """
-        hp, radius, speed, interval, bullet_speed, damage, _ = ENEMY_STATS[kind]
-        enemy = cls(entity_id, Vector2(pos), radius, difficulty.hp(hp), kind)
-        enemy.speed = speed * difficulty.movement
-        enemy.fire_interval = interval * difficulty.fire_interval if interval else float("inf")
-        enemy.bullet_speed = bullet_speed * difficulty.bullet_speed
-        enemy.bullet_damage = difficulty.hit(damage) if damage else 0
+        stats = ENEMY_STATS[kind]
+        enemy = cls(entity_id, Vector2(pos), stats.radius, difficulty.hp(stats.hp), kind)
+        enemy.speed = stats.speed * difficulty.movement
+        enemy.fire_interval = (stats.fire_interval * difficulty.fire_interval
+                               if stats.fire_interval else float("inf"))
+        enemy.bullet_speed = stats.bullet_speed * difficulty.bullet_speed
+        enemy.bullet_damage = difficulty.hit(stats.bullet_damage) if stats.bullet_damage else 0
         enemy.born_at, enemy.next_shot = now, now + .5
         enemy.route, enemy.side_entry = route, side
         return enemy

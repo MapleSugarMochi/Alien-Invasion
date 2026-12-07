@@ -7,6 +7,7 @@ seconds of game time.
 from pathlib import Path
 from dataclasses import dataclass, replace
 import math
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent
 WIDTH, HEIGHT, HUD_HEIGHT = 1280, 720, 64
@@ -23,7 +24,8 @@ class Difficulty:
 
     Attributes:
         id: Stable key used in code and save files ("easy", "standard", "hard").
-        label: Legacy display name; on-screen text comes from localization.
+            Its on-screen name comes from localization, so it is shown in the
+            player's language.
         health: Multiplier for enemy and boss hit points.
         movement: Multiplier for enemy and boss movement speed.
         bullet_speed: Multiplier for enemy bullet speed.
@@ -34,7 +36,6 @@ class Difficulty:
         meteor_cap: Maximum number of meteors on screen at once.
     """
     id: str
-    label: str
     health: float
     movement: float
     bullet_speed: float
@@ -54,15 +55,47 @@ class Difficulty:
 
 
 DIFFICULTIES = {
-    "easy": Difficulty("easy", "简单", .8, .8, .75, 1.3, .75, 3, 16 / 3, 2),
-    "standard": Difficulty("standard", "标准", 1, 1, 1, 1, 1, 5, 4, 3),
-    "hard": Difficulty("hard", "困难", 1.25, 1.2, 1.25, .8, 1.2, 8, 8 / 3, 4),
+    "easy": Difficulty(id="easy", health=.8, movement=.8, bullet_speed=.75, fire_interval=1.3,
+                       damage=.75, enemy_cap=3, meteor_interval=16 / 3, meteor_cap=2),
+    "standard": Difficulty(id="standard", health=1, movement=1, bullet_speed=1, fire_interval=1,
+                           damage=1, enemy_cap=5, meteor_interval=4, meteor_cap=3),
+    "hard": Difficulty(id="hard", health=1.25, movement=1.2, bullet_speed=1.25, fire_interval=.8,
+                       damage=1.2, enemy_cap=8, meteor_interval=8 / 3, meteor_cap=4),
 }
+
+
+class EnemyStats(NamedTuple):
+    """Base stats of one enemy type, before difficulty multipliers.
+
+    Attributes:
+        hp: Hit points.
+        radius: Collision radius in pixels.
+        speed: Movement speed in pixels per second.
+        fire_interval: Seconds between shots (0 means it never fires).
+        bullet_speed: Speed of its bullets in pixels per second.
+        bullet_damage: Damage of each bullet.
+        score: Points awarded for destroying it.
+        energy: Battle energy (out of 1000) awarded for destroying it.
+    """
+    hp: int
+    radius: int
+    speed: float
+    fire_interval: float
+    bullet_speed: float
+    bullet_damage: int
+    score: int
+    energy: int
+
+
 ENEMY_STATS = {
-    "scout": (20, 16, 180, 0, 0, 0, 100),
-    "shooter": (50, 22, 110, 1.5, 250, 10, 200),
-    "heavy": (120, 30, 70, 2, 200, 15, 500),
+    "scout": EnemyStats(hp=20, radius=16, speed=180, fire_interval=0, bullet_speed=0,
+                        bullet_damage=0, score=100, energy=20),
+    "shooter": EnemyStats(hp=50, radius=22, speed=110, fire_interval=1.5, bullet_speed=250,
+                          bullet_damage=10, score=200, energy=40),
+    "heavy": EnemyStats(hp=120, radius=30, speed=70, fire_interval=2, bullet_speed=200,
+                        bullet_damage=15, score=500, energy=80),
 }
+BOSS_SCORE = 5000
 # Each wave is (scouts, shooters, heavies, spawn interval in seconds);
 # entry lanes and routes are derived in waves.wave_spawn.
 WAVES = (
